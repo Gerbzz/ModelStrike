@@ -34,11 +34,23 @@ pub struct MeshObject {
     pub triangles: Vec<Triangle>,
 }
 
+fn default_metallic() -> f32 {
+    0.0
+}
+
+fn default_roughness() -> f32 {
+    0.8
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MaterialSlot {
     pub id: u64,
     pub name: String,
     pub base_color: [f32; 4],
+    #[serde(default = "default_metallic")]
+    pub metallic: f32,
+    #[serde(default = "default_roughness")]
+    pub roughness: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -106,6 +118,78 @@ impl EditSession {
         Ok(())
     }
 
+    pub fn set_object_pbr_material(
+        &mut self,
+        object_id: u64,
+        color: [f32; 4],
+        metallic: f32,
+        roughness: f32,
+    ) -> Result<(), String> {
+        let previous = self.document.clone();
+        self.document
+            .set_object_pbr_material(object_id, color, metallic, roughness)?;
+        if self.document != previous {
+            self.undo.push(previous);
+            if self.undo.len() > 100 {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+        }
+        Ok(())
+    }
+
+    pub fn translate_object(&mut self, object_id: u64, delta: [f64; 3]) -> Result<(), String> {
+        let previous = self.document.clone();
+        self.document.translate_object(object_id, delta)?;
+        if self.document != previous {
+            self.undo.push(previous);
+            if self.undo.len() > 100 {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+        }
+        Ok(())
+    }
+
+    pub fn scale_object(&mut self, object_id: u64, factors: [f64; 3]) -> Result<(), String> {
+        let previous = self.document.clone();
+        self.document.scale_object(object_id, factors)?;
+        if self.document != previous {
+            self.undo.push(previous);
+            if self.undo.len() > 100 {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+        }
+        Ok(())
+    }
+
+    pub fn center_object_origin(&mut self, object_id: u64) -> Result<(), String> {
+        let previous = self.document.clone();
+        self.document.center_object_origin(object_id)?;
+        if self.document != previous {
+            self.undo.push(previous);
+            if self.undo.len() > 100 {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+        }
+        Ok(())
+    }
+
+    pub fn snap_object_to_floor(&mut self, object_id: u64) -> Result<(), String> {
+        let previous = self.document.clone();
+        self.document.snap_object_to_floor(object_id)?;
+        if self.document != previous {
+            self.undo.push(previous);
+            if self.undo.len() > 100 {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+        }
+        Ok(())
+    }
+
     pub fn inset_raise_triangle(
         &mut self,
         id: u64,
@@ -149,11 +233,28 @@ struct Manifest {
 
 impl Document {
     pub fn set_object_color(&mut self, object_id: u64, color: [f32; 4]) -> Result<(), String> {
+        self.set_object_pbr_material(object_id, color, default_metallic(), default_roughness())
+    }
+
+    pub fn set_object_pbr_material(
+        &mut self,
+        object_id: u64,
+        color: [f32; 4],
+        metallic: f32,
+        roughness: f32,
+    ) -> Result<(), String> {
         if color
             .iter()
             .any(|channel| !channel.is_finite() || !(0.0..=1.0).contains(channel))
         {
             return Err("base color channels must be finite values from 0 to 1".into());
+        }
+        if !metallic.is_finite()
+            || !(0.0..=1.0).contains(&metallic)
+            || !roughness.is_finite()
+            || !(0.0..=1.0).contains(&roughness)
+        {
+            return Err("metallic and roughness must be finite values from 0 to 1".into());
         }
         let mut candidate = self.clone();
         let object_index = candidate
@@ -178,12 +279,14 @@ impl Document {
                 })
             });
         let material_id = if let Some(id) = existing {
-            candidate
+            let slot = candidate
                 .materials
                 .iter_mut()
                 .find(|m| m.id == id)
-                .ok_or("mesh material ID not found")?
-                .base_color = color;
+                .ok_or("mesh material ID not found")?;
+            slot.base_color = color;
+            slot.metallic = metallic;
+            slot.roughness = roughness;
             id
         } else {
             let id = candidate.next_id;
@@ -192,6 +295,8 @@ impl Document {
                 id,
                 name: "Base color".into(),
                 base_color: color,
+                metallic,
+                roughness,
             });
             id
         };
@@ -203,16 +308,111 @@ impl Document {
         Ok(())
     }
 
+    pub fn translate_object(&mut self, object_id: u64, delta: [f64; 3]) -> Result<(), String> {
+        if delta.iter().any(|v| !v.is_finite()) {
+            return Err("translation delta must be finite metres".into());
+        }
+        let mut candidate = self.clone();
+        let object = candidate
+            .objects
+            .iter_mut()
+            .find(|o| o.id == object_id)
+            .ok_or("mesh object ID not found")?;
+        for vertex in &mut object.vertices {
+            for axis in 0..3 {
+                vertex.position[axis] =
+                    ((vertex.position[axis] + delta[axis]) * 1_000_000.0).round() / 1_000_000.0;
+            }
+        }
+        candidate.validate()?;
+        *self = candidate;
+        Ok(())
+    }
+
+    pub fn scale_object(&mut self, object_id: u64, factors: [f64; 3]) -> Result<(), String> {
+        if factors
+            .iter()
+            .any(|v| !v.is_finite() || *v <= 0.0 || *v > 10_000.0)
+        {
+            return Err("scale factors must be positive finite values".into());
+        }
+        let mut candidate = self.clone();
+        let object = candidate
+            .objects
+            .iter_mut()
+            .find(|o| o.id == object_id)
+            .ok_or("mesh object ID not found")?;
+        if object.vertices.is_empty() {
+            return Ok(());
+        }
+        let mut min = object.vertices[0].position;
+        let mut max = min;
+        for v in &object.vertices {
+            for axis in 0..3 {
+                min[axis] = min[axis].min(v.position[axis]);
+                max[axis] = max[axis].max(v.position[axis]);
+            }
+        }
+        let pivot = [
+            (min[0] + max[0]) * 0.5,
+            (min[1] + max[1]) * 0.5,
+            (min[2] + max[2]) * 0.5,
+        ];
+        for vertex in &mut object.vertices {
+            for axis in 0..3 {
+                let scaled = pivot[axis] + (vertex.position[axis] - pivot[axis]) * factors[axis];
+                vertex.position[axis] = (scaled * 1_000_000.0).round() / 1_000_000.0;
+            }
+        }
+        candidate.validate()?;
+        *self = candidate;
+        Ok(())
+    }
+
+    pub fn center_object_origin(&mut self, object_id: u64) -> Result<(), String> {
+        let object = self
+            .objects
+            .iter()
+            .find(|o| o.id == object_id)
+            .ok_or("mesh object ID not found")?;
+        let Some(first) = object.vertices.first() else {
+            return Ok(());
+        };
+        let mut min = first.position;
+        let mut max = min;
+        for v in &object.vertices {
+            for axis in 0..3 {
+                min[axis] = min[axis].min(v.position[axis]);
+                max[axis] = max[axis].max(v.position[axis]);
+            }
+        }
+        let delta = [
+            -(min[0] + max[0]) * 0.5,
+            -(min[1] + max[1]) * 0.5,
+            -(min[2] + max[2]) * 0.5,
+        ];
+        self.translate_object(object_id, delta)
+    }
+
+    pub fn snap_object_to_floor(&mut self, object_id: u64) -> Result<(), String> {
+        let object = self
+            .objects
+            .iter()
+            .find(|o| o.id == object_id)
+            .ok_or("mesh object ID not found")?;
+        let Some(min_y) = object
+            .vertices
+            .iter()
+            .map(|v| v.position[1])
+            .reduce(f64::min)
+        else {
+            return Ok(());
+        };
+        self.translate_object(object_id, [0.0, -min_y, 0.0])
+    }
+
     /// EffectCraft generated primitives are in pixels; ModelStrike uses metres.
     pub fn new_primitive(kind: PrimitiveKind, dimensions_metres: [f64; 3]) -> Result<Self, String> {
-        if !matches!(
-            kind,
-            PrimitiveKind::Cube | PrimitiveKind::Plane | PrimitiveKind::Cylinder
-        ) {
-            return Err(
-                "editable mesh currently supports cube, plane and cylinder primitives".into(),
-            );
-        }
         if dimensions_metres
             .iter()
             .any(|x| !x.is_finite() || *x < 0.0 || *x > 10_000.0)
@@ -228,12 +428,46 @@ impl Document {
         {
             return Err("cylinder width and depth must match for a circular cross-section".into());
         }
+        if matches!(kind, PrimitiveKind::Cone | PrimitiveKind::Torus)
+            && (dimensions_metres[0] - dimensions_metres[2]).abs() > 1e-6
+        {
+            return Err("width and depth must match for radial primitives".into());
+        }
+        if kind == PrimitiveKind::Sphere
+            && ((dimensions_metres[0] - dimensions_metres[1]).abs() > 1e-6
+                || (dimensions_metres[0] - dimensions_metres[2]).abs() > 1e-6)
+        {
+            return Err("sphere width, height and depth must match".into());
+        }
         let size = dimensions_metres.map(|x| (x * 100.0) as f32);
-        let params = PrimParams {
-            size,
-            radius: size[0] / 2.0,
-            height: size[1],
-            ..PrimParams::default()
+        let params = match kind {
+            PrimitiveKind::Torus => {
+                let outer_r = (size[0] * 0.5).max(1.0);
+                let tube = (size[1] * 0.5).min(outer_r * 0.45).max(outer_r * 0.12);
+                let ring_r = (outer_r - tube).max(tube * 1.15);
+                PrimParams {
+                    size,
+                    radius: ring_r,
+                    tube,
+                    height: size[1],
+                    segments: 32,
+                    rings: 16,
+                }
+            }
+            PrimitiveKind::Sphere | PrimitiveKind::Cone => PrimParams {
+                size,
+                radius: size[0] / 2.0,
+                height: size[1],
+                segments: 28,
+                rings: 16,
+                ..PrimParams::default()
+            },
+            _ => PrimParams {
+                size,
+                radius: size[0] / 2.0,
+                height: size[1],
+                ..PrimParams::default()
+            },
         };
         let primitive = prim::mesh(kind, &params);
         let mut next_id = 2u64;
@@ -369,6 +603,8 @@ impl Document {
                     id,
                     name: source.name.clone(),
                     base_color: source.base_color,
+                    metallic: source.metallic.clamp(0.0, 1.0),
+                    roughness: source.roughness.clamp(0.0, 1.0),
                 }
             })
             .collect();
@@ -475,6 +711,10 @@ impl Document {
                     .base_color
                     .iter()
                     .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
+                || !material.metallic.is_finite()
+                || !(0.0..=1.0).contains(&material.metallic)
+                || !material.roughness.is_finite()
+                || !(0.0..=1.0).contains(&material.roughness)
                 || !ids.insert(material.id)
             {
                 return Err("material needs a unique ID and finite base colour".into());
@@ -949,10 +1189,20 @@ impl Document {
         if meshes.is_empty() {
             return Err("GLB export needs at least one face".into());
         }
-        let materials: Vec<_> = self.materials.iter().map(|m| serde_json::json!({
-            "name": m.name,
-            "pbrMetallicRoughness": {"baseColorFactor": m.base_color, "metallicFactor": 0.0, "roughnessFactor": 0.8}
-        })).collect();
+        let materials: Vec<_> = self
+            .materials
+            .iter()
+            .map(|m| {
+                serde_json::json!({
+                    "name": m.name,
+                    "pbrMetallicRoughness": {
+                        "baseColorFactor": m.base_color,
+                        "metallicFactor": m.metallic,
+                        "roughnessFactor": m.roughness
+                    }
+                })
+            })
+            .collect();
         let scene_nodes: Vec<_> = (0..nodes.len()).collect();
         let root = serde_json::json!({
             "asset": {"version": "2.0", "generator": "ModelStrike"},

@@ -65,6 +65,32 @@ fn main() {
             document.save_new(Path::new(output))?;
             Ok(format!("colored mesh saved: {}", Path::new(output).display()))
         })(),
+        [command, input, output, id, red, green, blue, metallic, roughness] if command == "mesh-set-pbr" => (|| {
+            let mut document = modelstrike::editor::Document::load(Path::new(input))?;
+            let id = id.to_string_lossy().parse::<u64>().map_err(|_| "invalid object ID".to_string())?;
+            document.set_object_pbr_material(
+                id,
+                [parse(red)? as f32, parse(green)? as f32, parse(blue)? as f32, 1.0],
+                parse(metallic)? as f32,
+                parse(roughness)? as f32,
+            )?;
+            document.save_new(Path::new(output))?;
+            Ok(format!("PBR material mesh saved: {}", Path::new(output).display()))
+        })(),
+        [command, input, output, id] if command == "mesh-center" => (|| {
+            let mut document = modelstrike::editor::Document::load(Path::new(input))?;
+            let id = id.to_string_lossy().parse::<u64>().map_err(|_| "invalid object ID".to_string())?;
+            document.center_object_origin(id)?;
+            document.save_new(Path::new(output))?;
+            Ok(format!("centered mesh saved: {}", Path::new(output).display()))
+        })(),
+        [command, input, output, id] if command == "mesh-floor" => (|| {
+            let mut document = modelstrike::editor::Document::load(Path::new(input))?;
+            let id = id.to_string_lossy().parse::<u64>().map_err(|_| "invalid object ID".to_string())?;
+            document.snap_object_to_floor(id)?;
+            document.save_new(Path::new(output))?;
+            Ok(format!("floor-aligned mesh saved: {}", Path::new(output).display()))
+        })(),
         [command, input, output, id, inset, raise] if command == "mesh-inset-raise-face" => (|| {
             let mut document = modelstrike::editor::Document::load(Path::new(input))?;
             let id = id.to_string_lossy().parse::<u64>().map_err(|_| "invalid triangle face ID".to_string())?;

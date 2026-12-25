@@ -23,6 +23,17 @@ The existing prototype can inspect and reshape simple 3D prop geometry. It remai
 - **Current implementation:** The [Cargo package](Cargo.toml), [mesh library](src/lib.rs) and [desktop entry point](src/bin/modelstrike-ui.rs) are already Rust, using egui/eframe and selected vendored EffectCraft components for a bounded mesh-editing prototype.
 - **Remaining migration:** Deliver the broader Blender-like modeling target while preserving reusable Rust work and selected licensed source; the bounded prototype is not the finished application. Richer modeling/material workflows, game-asset interoperability, native interaction, other platforms and packaging remain unfinished or unverified.
 
+## 2026 Dark-Studio 3D Prop Workbench (`feat/modernize-ui-20261225`)
+
+![ModelStrike 2026 PWDS Strike Dark-Studio 3D Prop Authoring Workbench showing multi-object tactical crate assembly, 3-point PBR lit + wireframe viewport, reference ground grid, +N surface normal indicator, Scene Outliner, and Studio Inspector](docs/screenshots/modelstrike-studio-2026.png)
+
+Both the native Rust `eframe`/`egui` desktop interface (`src/ui.rs`, `src/ui/theme.rs`, `src/ui/viewport.rs`, `src/ui/mesh.rs`) and the zero-dependency portable Web/Tauri-ready studio workbench (`web/index.html`) implement the unified **PWDS Strike 2026 Dark-Studio** design system (`#111318` chrome, `#181b22` resizable panels, `#0c0e13` optical viewport, `#f97316` Strike orange accent):
+
+- **Interactive 3D Shaded Viewport:** Perspective & Orthographic orbit/pan/zoom camera (`Left-Drag` orbit, `Right/Shift-Drag` pan, `Wheel` zoom, `F` frame bounds, `1`/`3`/`7`/`0` camera presets), 3-point studio PBR lighting (`Lit + Wire`, `Studio Lit`, `Clay`, `Wireframe`) with back-face culling, `Y = 0` reference ground grid, 3D bounds cage, clickable `XYZ` orientation gizmo, and `+N` outward face-normal extrusion indicator.
+- **Expanded Parametric Primitives & Prop Alignment:** All 6 vendored `effectcraft-model` primitives (`Cube`, `Cylinder`, `Sphere`, `Cone`, `Torus`, `Plane`), undoable `Snap Floor (Y=0)` and `Center Origin` prop alignment, object offset/uniform scale, and Valve Source 2 Hammer unit (`1 m ≈ 39.37 hu`) dimension readouts.
+- **PBR Metallic-Roughness Materials:** Backward-compatible `.mstrike` v1 material slots with `metallic` and `roughness` factors exported directly to glTF 2.0 `pbrMetallicRoughness`, plus 5 studio material presets (`Strike`, `Titanium`, `Polymer`, `Concrete`, `Brass`).
+- **Paged & Searchable Scene Outliner:** Multi-object hierarchy cards with material swatches and a filtered, paged tabular vertex/triangle browser (`V` / `T` modes) replacing raw unpaged vertex lists.
+
 ## Historical prototype renderer preview — not the target application
 
 ![Historical ModelStrike prototype egui mesh editor renderer with a synthetic cuboid, isometric wireframe preview, selected vertex, and properties panel](docs/screenshots/modelstrike-mesh-editor.png)

@@ -7,6 +7,7 @@ use std::path::Path;
 pub mod editor;
 pub mod mesh;
 pub mod project;
+pub mod viewport_math;
 
 #[cfg(feature = "native-ui")]
 pub mod ui;

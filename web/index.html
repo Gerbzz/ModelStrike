@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ModelStrike — 3D Prop Authoring Studio</title>
+  <link rel="icon" type="image/png" href="../assets/branding/ModelStrike.png">
+  <link rel="stylesheet" href="studio.css">
+</head>
+<body>
+  <div class="app-shell" id="appShell">
+    <!-- Top Studio Header Bar -->
+    <header class="top-header">
+      <div class="brand-cluster">
+        <img class="brand-logo" src="../assets/branding/ModelStrike.png" alt="ModelStrike Nautilus mark" width="26" height="26">
+        <span class="brand-name">ModelStrike</span>
+        <span class="brand-pill">PWDS Strike 3D</span>
+        <span class="header-divider" aria-hidden="true"></span>
+        <nav class="workspace-tabs" role="tablist" aria-label="Studio workspace">
+          <button class="ws-tab is-active" id="tabMeshStudio" role="tab" aria-selected="true" data-workspace="mesh">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.6 14 5v6l-6 3.4L2 11V5l6-3.4Zm0 0v6.8m6-3.4-6 3.4M2 5l6 3.4"/></svg>
+            3D Mesh Studio
+          </button>
+          <button class="ws-tab" id="tabObjUtility" role="tab" aria-selected="false" data-workspace="obj">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3.5h10v9H3zM6 3.5v9M3 8h10"/></svg>
+            OBJ Batch Utility
+          </button>
+        </nav>
+      </div>
+
+      <div class="header-right">
+        <div class="doc-pill" id="docBadge">
+          <span class="doc-dot is-saved" id="docDot"></span>
+          <span id="docTitle">tactical-crate.mstrike</span>
+        </div>
+        <div class="history-cluster">
+          <button class="icon-btn" id="btnHeaderUndo" title="Undo (Ctrl+Z)" aria-label="Undo">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4 2.5 7.5 6 11M3 7.5h6.5a3.5 3.5 0 1 1 0 7H8"/></svg>
+          </button>
+          <button class="icon-btn" id="btnHeaderRedo" title="Redo (Ctrl+Y)" aria-label="Redo">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 4l3.5 3.5L10 11m3-3.5H6.5a3.5 3.5 0 1 0 0 7H8"/></svg>
+          </button>
+        </div>
+        <button class="ghost-btn" id="btnShortcuts" aria-haspopup="dialog">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="3.5" width="13" height="9" rx="1.5"/><path d="M4.5 6.5h1m2 0h1m2 0h1M4.5 9.5h7"/></svg>
+          Shortcuts
+        </button>
+      </div>
+    </header>
+
+    <!-- Command Action Ribbon -->
+    <div class="command-ribbon" id="meshRibbon">
+      <div class="ribbon-group">
+        <div class="dropdown-wrap">
+          <button class="btn btn-accent-outline" id="btnAddPrimitive" aria-expanded="false">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+            Add Primitive
+          </button>
+          <div class="popover-panel" id="primitivePopover" hidden>
+            <div class="popover-title">Parametric Primitive (metres)</div>
+            <div class="prim-grid" id="primSelector">
+              <button class="prim-chip is-active" data-prim="Cube">Cube</button>
+              <button class="prim-chip" data-prim="Cylinder">Cylinder</button>
+              <button class="prim-chip" data-prim="Sphere">Sphere</button>
+              <button class="prim-chip" data-prim="Cone">Cone</button>
+              <button class="prim-chip" data-prim="Torus">Torus</button>
+              <button class="prim-chip" data-prim="Plane">Plane</button>
+            </div>
+            <div class="form-row">
+              <label for="primW">Width / Ø (m)</label>
+              <input type="number" id="primW" value="1.20" min="0.02" max="1000" step="0.05">
+            </div>
+            <div class="form-row">
+              <label for="primH">Height (m)</label>
+              <input type="number" id="primH" value="0.90" min="0.02" max="1000" step="0.05">
+            </div>
+            <div class="form-row">
+              <label for="primD">Depth (m)</label>
+              <input type="number" id="primD" value="0.80" min="0.00" max="1000" step="0.05">
+            </div>
+            <button class="btn btn-primary full-width" id="btnConfirmPrimitive">Create Mesh Document</button>
+          </div>
+        </div>
+
+        <button class="btn" id="btnImportObj">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 10V2.5m0 7.5L5 7m3 3 3-3M2.5 11.5v2h11v-2"/></svg>
+          Import OBJ
+        </button>
+        <input type="file" id="fileImportInput" accept=".obj,.json" hidden>
+
+        <button class="btn" id="btnClearScene" title="Show empty studio workspace">
+          Empty Scene
+        </button>
+      </div>
+
+      <span class="ribbon-sep" aria-hidden="true"></span>
+
+      <div class="ribbon-group">
+        <button class="btn" id="btnSaveJson">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h8l2.5 2.5v8.5h-11v-11Zm2.5 0v4h5v-4M5 13.5v-4h6v4"/></svg>
+          Save Document <kbd>Ctrl+S</kbd>
+        </button>
+      </div>
+
+      <span class="ribbon-sep" aria-hidden="true"></span>
+
+      <div class="ribbon-group">
+        <button class="btn btn-primary" id="btnExportGltf">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.5m0-7.5L5 5.5m3-3 3 3M2.5 11.5v2h11v-2"/></svg>
+          Export glTF 2.0
+        </button>
+        <button class="btn" id="btnExportObj">
+          Export OBJ
+        </button>
+      </div>
+
+      <div class="ribbon-spacer"></div>
+      <div class="scale-preset-group" aria-label="Import unit scale">
+        <span class="muted-label">OBJ Scale:</span>
+        <select id="importUnitScale" aria-label="OBJ metres per source unit">
+          <option value="1">1.0 m / unit</option>
+          <option value="0.0254">0.0254 m (Hammer hu / in)</option>
+          <option value="0.01">0.01 m (cm)</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Main 3-Pane Studio Workspace -->
+    <main class="studio-workspace" id="meshWorkspace">
+      <!-- Left Resizable Scene Outliner -->
+      <aside class="panel panel-left" id="leftPanel" aria-label="Scene Outliner">
+        <div class="panel-header">
+          <h2>Scene Outliner</h2>
+          <span class="count-pill" id="outlinerTriBadge">24 tris</span>
+        </div>
+
+        <section class="studio-card">
+          <div class="card-title">Objects</div>
+          <div id="objectList" class="object-list"></div>
+        </section>
+
+        <div class="segmented-bar" role="tablist" aria-label="Component selection mode">
+          <button class="seg-btn" id="modeVertices" data-mode="vertex">Vertices <kbd>V</kbd></button>
+          <button class="seg-btn is-active" id="modeFaces" data-mode="face">Faces <kbd>T</kbd></button>
+        </div>
+
+        <div class="search-wrap">
+          <input type="search" id="outlinerFilter" placeholder="Filter by ID or coordinate…" aria-label="Filter mesh elements">
+        </div>
+
+        <div class="table-meta">
+          <span id="elementCountLabel">24 triangle faces</span>
+          <div class="pager">
+            <button class="pager-btn" id="btnPagePrev" aria-label="Previous page">◀</button>
+            <span id="pageIndicator">1 / 1</span>
+            <button class="pager-btn" id="btnPageNext" aria-label="Next page">▶</button>
+          </div>
+        </div>
+
+        <div class="element-table" id="elementTable" role="listbox" aria-label="Mesh elements"></div>
+      </aside>
+
+      <div class="splitter" id="leftSplitter" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize Scene Outliner"></div>
+
+      <!-- Center 3D Studio Viewport -->
+      <section class="viewport-stage" id="viewportStage" aria-label="3D Studio Viewport">
+        <canvas id="viewportCanvas"></canvas>
+
+        <!-- Top-Left Floating Viewport Controls -->
+        <div class="vp-toolbar" role="toolbar" aria-label="3D Camera and Shading Controls">
+          <div class="vp-group">
+            <button class="vp-btn is-active" data-cam="threeQuarter" title="Studio 3/4 view (0)">3/4</button>
+            <button class="vp-btn" data-cam="front" title="Front +Z view (1)">Front</button>
+            <button class="vp-btn" data-cam="right" title="Right +X view (3)">Right</button>
+            <button class="vp-btn" data-cam="top" title="Top +Y view (7)">Top</button>
+          </div>
+          <span class="vp-sep"></span>
+          <button class="vp-btn" id="btnToggleProj" title="Toggle Perspective / Orthographic (5)">Persp</button>
+          <span class="vp-sep"></span>
+          <div class="vp-group" id="shadingGroup">
+            <button class="vp-btn is-active" data-shade="litWire">Lit + Wire</button>
+            <button class="vp-btn" data-shade="lit">Studio Lit</button>
+            <button class="vp-btn" data-shade="clay">Clay</button>
+            <button class="vp-btn" data-shade="wire">Wireframe</button>
+          </div>
+          <span class="vp-sep"></span>
+          <button class="vp-btn is-active" id="btnToggleGrid" title="Toggle ground grid (G)">Grid</button>
+          <button class="vp-btn is-active" id="btnToggleBounds" title="Toggle 3D bounds cage">Bounds</button>
+          <button class="vp-btn" id="btnFrameBounds" title="Frame active mesh bounds (F)">Frame <kbd>F</kbd></button>
+        </div>
+
+        <!-- Empty State Overlay -->
+        <div class="empty-overlay" id="emptyOverlay" hidden>
+          <div class="empty-card">
+            <span class="brand-pill">3D PROP AUTHORING STUDIO</span>
+            <h3>Start a 3D prop mesh or import existing geometry</h3>
+            <p>Author metre-scale static props (+Y up) with non-destructive revisions, floor alignment, and validated glTF 2.0 / OBJ export.</p>
+            <div class="empty-actions">
+              <button class="btn btn-primary" data-quick-prim="Cube">+ Tactical Crate (Cube)</button>
+              <button class="btn" data-quick-prim="Cylinder">+ Barrel (Cylinder)</button>
+              <button class="btn" data-quick-prim="Sphere">+ Prop Sphere</button>
+              <button class="btn" data-quick-prim="Torus">+ Ring (Torus)</button>
+            </div>
+            <div class="empty-hint">Left-Drag Orbit &middot; Right/Shift-Drag Pan &middot; Scroll Zoom &middot; F Frame</div>
+          </div>
+        </div>
+
+        <!-- Bottom Viewport HUD Telemetry -->
+        <div class="vp-hud-pill vp-hud-left" id="hudLeft">
+          Faces (T) &middot; 1 obj &middot; 30 vtx &middot; 24 tris &middot; Yaw 38° Pitch 24°
+        </div>
+        <div class="vp-hud-pill vp-hud-right" id="hudRight">
+          1.20 &times; 0.97 &times; 0.80 m &nbsp;(47.2 &times; 38.2 &times; 31.5 hu)
+        </div>
+      </section>
+
+      <div class="splitter" id="rightSplitter" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize Studio Inspector"></div>
+
+      <!-- Right Resizable Studio Inspector -->
+      <aside class="panel panel-right" id="rightPanel" aria-label="Studio Inspector">
+        <div class="panel-header">
+          <h2>Studio Inspector</h2>
+          <span class="status-tag is-saved" id="inspectorStateTag">Saved</span>
+        </div>
+
+        <div class="inspector-scroll">
+          <!-- Card 1: Active Element Sculpt -->
+          <section class="studio-card" id="cardSculpt">
+            <div class="card-title-row">
+              <span class="card-title">Topology &amp; Element Sculpt</span>
+              <span class="selection-tag" id="activeSelectionTag">Face #14</span>
+            </div>
+
+            <!-- Vertex Controls -->
+            <div id="vertexControls" hidden>
+              <div class="axis-grid">
+                <div class="axis-field">
+                  <span class="axis-badge axis-x">X</span>
+                  <input type="number" id="vtxX" step="0.01">
+                  <span class="unit-tag">m</span>
+                </div>
+                <div class="axis-field">
+                  <span class="axis-badge axis-y">Y</span>
+                  <input type="number" id="vtxY" step="0.01">
+                  <span class="unit-tag">m</span>
+                </div>
+                <div class="axis-field">
+                  <span class="axis-badge axis-z">Z</span>
+                  <input type="number" id="vtxZ" step="0.01">
+                  <span class="unit-tag">m</span>
+                </div>
+              </div>
+              <button class="btn btn-primary full-width" id="btnApplyVertex">Apply Vertex Position</button>
+            </div>
+
+            <!-- Face Controls -->
+            <div id="faceControls">
+              <p class="helper-copy">Insets triangle edges and extrudes cap along outward surface normal (<strong>+N</strong>).</p>
+              <div class="slider-row">
+                <label for="faceInset">Inset ratio</label>
+                <input type="range" id="faceInset" min="0.02" max="0.45" step="0.01" value="0.22">
+                <output id="faceInsetVal">0.22</output>
+              </div>
+              <div class="form-row">
+                <label for="faceRaise">Extrude height (m)</label>
+                <input type="number" id="faceRaise" min="0.005" max="100" step="0.01" value="0.12">
+              </div>
+              <button class="btn btn-primary full-width" id="btnApplyFace">Inset &amp; Extrude Face</button>
+            </div>
+          </section>
+
+          <!-- Card 2: Prop Alignment & Transform -->
+          <section class="studio-card">
+            <div class="card-title">Prop Alignment &amp; Transform</div>
+            <div class="btn-row-2">
+              <button class="btn" id="btnSnapFloor" title="Place object minimum Y directly on Y = 0 ground plane">Snap Floor (Y=0)</button>
+              <button class="btn" id="btnCenterOrigin" title="Center bounding box on world origin (0, 0, 0)">Center Origin</button>
+            </div>
+            <div class="transform-inline">
+              <div class="mini-xyz">
+                <input type="number" id="moveX" value="0.00" step="0.05" aria-label="Offset X metres" title="Offset X (m)">
+                <input type="number" id="moveY" value="0.00" step="0.05" aria-label="Offset Y metres" title="Offset Y (m)">
+                <input type="number" id="moveZ" value="0.00" step="0.05" aria-label="Offset Z metres" title="Offset Z (m)">
+              </div>
+              <button class="btn" id="btnMoveObj">Offset</button>
+            </div>
+            <div class="form-row">
+              <label for="scaleFactor">Uniform scale</label>
+              <div class="inline-action">
+                <input type="number" id="scaleFactor" value="1.10" min="0.05" max="50" step="0.05">
+                <button class="btn" id="btnScaleObj">Scale</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Card 3: PBR Surface Material -->
+          <section class="studio-card">
+            <div class="card-title">PBR Surface Material</div>
+            <div class="preset-chips" id="pbrPresets">
+              <button class="preset-chip is-active" data-preset="strike"><i style="background:#f97316"></i>Strike</button>
+              <button class="preset-chip" data-preset="titanium"><i style="background:#bcc4d1"></i>Titanium</button>
+              <button class="preset-chip" data-preset="polymer"><i style="background:#333b47"></i>Polymer</button>
+              <button class="preset-chip" data-preset="concrete"><i style="background:#8f918c"></i>Concrete</button>
+              <button class="preset-chip" data-preset="brass"><i style="background:#dba847"></i>Brass</button>
+            </div>
+            <div class="color-row">
+              <label for="matColorPicker">Base Albedo</label>
+              <div class="color-control">
+                <input type="color" id="matColorPicker" value="#d96b1c">
+                <code id="matColorHex">#D96B1C</code>
+              </div>
+            </div>
+            <div class="slider-row">
+              <label for="matMetallic">Metallic</label>
+              <input type="range" id="matMetallic" min="0" max="1" step="0.01" value="0.32">
+              <output id="matMetallicVal">0.32</output>
+            </div>
+            <div class="slider-row">
+              <label for="matRoughness">Roughness</label>
+              <input type="range" id="matRoughness" min="0.04" max="1" step="0.01" value="0.34">
+              <output id="matRoughnessVal">0.34</output>
+            </div>
+            <button class="btn btn-primary full-width" id="btnApplyMaterial">Apply PBR Material</button>
+          </section>
+
+          <!-- Card 4: Dimensions & Source 2 Hammer Budget -->
+          <section class="studio-card">
+            <div class="card-title">Prop Dimensions &amp; Source 2 Scale</div>
+            <div class="bounds-readout" id="boundsReadout"></div>
+            <div class="health-bar">
+              <span class="health-ok">● float32 GLB Fidelity Verified (&lt;0.01% drift)</span>
+            </div>
+          </section>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Secondary Workspace: OBJ Batch Utility -->
+    <section class="obj-workspace" id="objWorkspace" hidden aria-label="OBJ Batch Utility">
+      <div class="obj-grid">
+        <div class="studio-card">
+          <div class="card-title">Non-Destructive Wavefront OBJ Inspector &amp; Transform</div>
+          <p class="helper-copy">Validates convex planar polygon fidelity, UV/normal completeness, and SHA-256 source fingerprints before writing transformed OBJ prop files.</p>
+          <div class="form-row">
+            <label for="batchEdge">Reference Cube Edge (units)</label>
+            <div class="inline-action">
+              <input type="number" id="batchEdge" value="64" min="0.1" step="1">
+              <button class="btn btn-primary" id="btnBatchGenCube">Generate &amp; Inspect Cube</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <label>Translate XYZ &amp; Uniform Scale</label>
+            <div class="mini-xyz">
+              <input type="number" id="batchTx" value="0" step="1" aria-label="Translate X">
+              <input type="number" id="batchTy" value="0" step="1" aria-label="Translate Y">
+              <input type="number" id="batchTz" value="0" step="1" aria-label="Translate Z">
+              <input type="number" id="batchScale" value="1.0" min="0.01" step="0.1" aria-label="Scale">
+            </div>
+          </div>
+          <button class="btn" id="btnBatchExport">Download Transformed OBJ</button>
+        </div>
+        <div class="studio-card">
+          <div class="card-title">Geometry Audit Report</div>
+          <pre class="report-pre" id="batchReportOutput">Select or generate a prop OBJ to view geometry bounds, triangle fan count, and SHA-256 fingerprint.</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Studio Status Telemetry Bar -->
+    <footer class="status-bar" role="status" aria-live="polite">
+      <div class="status-left">
+        <span class="status-dot is-ok" id="statusDot"></span>
+        <span id="statusMessage">Ready — Tactical equipment crate loaded with beveled top cap (24 triangles, resting on Y = 0.000 m floor).</span>
+      </div>
+      <div class="status-right">
+        <span>+Y Up</span>
+        <span class="sep">&middot;</span>
+        <span>Metres (1 m = 39.37 hu)</span>
+        <span class="sep">&middot;</span>
+        <span>glTF 2.0 Metallic-Roughness</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Keyboard Shortcuts Modal -->
+  <div class="modal-backdrop" id="shortcutsModal" hidden role="dialog" aria-modal="true" aria-labelledby="shortcutsTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="shortcutsTitle">ModelStrike Studio Controls</h3>
+        <button class="icon-btn" id="btnCloseShortcuts" aria-label="Close shortcuts">✕</button>
+      </div>
+      <div class="shortcut-list">
+        <div><kbd>Left-Drag</kbd><span>Orbit 3D studio camera</span></div>
+        <div><kbd>Right / Shift-Drag</kbd><span>Pan camera target</span></div>
+        <div><kbd>Scroll Wheel</kbd><span>Zoom camera distance</span></div>
+        <div><kbd>F</kbd><span>Frame active prop bounds</span></div>
+        <div><kbd>V</kbd> / <kbd>T</kbd><span>Vertex / Triangle Face mode</span></div>
+        <div><kbd>Z</kbd><span>Cycle viewport shading mode</span></div>
+        <div><kbd>G</kbd><span>Toggle 3D reference ground grid</span></div>
+        <div><kbd>1</kbd> <kbd>3</kbd> <kbd>7</kbd> <kbd>0</kbd><span>Front / Right / Top / Studio 3/4</span></div>
+        <div><kbd>5</kbd><span>Toggle Perspective / Orthographic</span></div>
+        <div><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd><span>Undo / Redo (100 steps)</span></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="studio.js"></script>
+</body>
+</html>
