@@ -6,7 +6,7 @@
   "lane": "bucket_b",
   "upstream": "effectcraft (vendored crates/model, crates/geom)",
   "upstream_commit": "4b58cd2eb733bdc7ad39161e93dd8e2ff4af6416",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "stack": "rust-eframe-egui + web-canvas-3d",
   "binary_name": "ModelStrike.exe",
   "cli_binary_name": "modelstrike-cli.exe",

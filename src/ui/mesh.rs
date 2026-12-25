@@ -919,6 +919,11 @@ impl MeshPanel {
             self.outliner_page = 0;
         }
 
+        let Some(session) = &self.session else {
+            return;
+        };
+        let document = session.document();
+        let active_obj_id = self.selected_object_id();
         let query = self.outliner_query.trim().to_ascii_lowercase();
         let target_obj = active_obj_id
             .and_then(|id| document.objects.iter().find(|o| o.id == id))
