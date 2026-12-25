@@ -1,0 +1,208 @@
+name: Release Windows x64
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: modelstrike-release-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows-x64:
+    name: Build & Package ModelStrike (windows-x64)
+    runs-on: windows-latest
+    timeout-minutes: 55
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install stable Rust toolchain (edition 2024, MSRV 1.95+)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Node.js for Web Studio QA
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Python 3.12 for approved branding contract
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify approved branding assets and Web Dark-Studio workbench
+        shell: pwsh
+        run: |
+          python -m pip install Pillow==12.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to install Pillow 12.3.0.' }
+          python scripts/check_approved_branding.py
+          if ($LASTEXITCODE -ne 0) { throw 'Approved branding contract check failed.' }
+          node --check web/studio.js
+          if ($LASTEXITCODE -ne 0) { throw 'web/studio.js syntax check failed.' }
+          node --test tests/web_studio_test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Web Dark-Studio test suite failed.' }
+
+      - name: Run Rust native-ui & geometry test suite
+        shell: pwsh
+        run: |
+          cargo test --locked --features native-ui
+          if ($LASTEXITCODE -ne 0) { throw 'ModelStrike Rust test suite failed.' }
+
+      - name: Build Windows x64 release binaries
+        shell: pwsh
+        run: |
+          cargo build --locked --release --features native-ui --bin modelstrike-ui --bin modelstrike
+          if ($LASTEXITCODE -ne 0) { throw 'ModelStrike release build failed.' }
+
+      - name: Stage portable bundle, smoke-test binaries, and write build-manifest.json
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dist = Join-Path $PWD 'dist'
+          $stage = Join-Path $dist 'ModelStrike-windows-x64'
+          if (Test-Path -LiteralPath $dist) { Remove-Item -LiteralPath $dist -Recurse -Force }
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+
+          $guiSrc = 'target/release/modelstrike-ui.exe'
+          $cliSrc = 'target/release/modelstrike.exe'
+          if (-not (Test-Path -LiteralPath $guiSrc)) { throw "Missing release GUI binary: $guiSrc" }
+          if (-not (Test-Path -LiteralPath $cliSrc)) { throw "Missing release CLI binary: $cliSrc" }
+
+          $guiDst = Join-Path $stage 'ModelStrike.exe'
+          $cliDst = Join-Path $stage 'modelstrike-cli.exe'
+          Copy-Item -LiteralPath $guiSrc -Destination $guiDst -Force
+          Copy-Item -LiteralPath $cliSrc -Destination $cliDst -Force
+
+          # Portable Web Dark-Studio 3D workbench + branding mark (resolves ../assets/branding/ModelStrike.png)
+          $webDst = Join-Path $stage 'web'
+          $brandDst = Join-Path $stage 'assets/branding'
+          New-Item -ItemType Directory -Path $webDst -Force | Out-Null
+          New-Item -ItemType Directory -Path $brandDst -Force | Out-Null
+          Copy-Item -LiteralPath 'web/index.html' -Destination (Join-Path $webDst 'index.html') -Force
+          Copy-Item -LiteralPath 'web/studio.css' -Destination (Join-Path $webDst 'studio.css') -Force
+          Copy-Item -LiteralPath 'web/studio.js' -Destination (Join-Path $webDst 'studio.js') -Force
+          Copy-Item -LiteralPath 'assets/branding/ModelStrike.png' -Destination (Join-Path $brandDst 'ModelStrike.png') -Force
+
+          foreach ($docFile in @('strike-app.json', 'ATTRIBUTION.md', 'PROJECT.md', 'README.md')) {
+            Copy-Item -LiteralPath $docFile -Destination (Join-Path $stage $docFile) -Force
+          }
+
+          # Smoke-test both packaged executables
+          $guiVer = (& $guiDst --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'ModelStrike.exe --version smoke test failed.' }
+          $cliVer = (& $cliDst --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'modelstrike-cli.exe --version smoke test failed.' }
+
+          $smokeDir = Join-Path $dist 'smoke-tmp'
+          New-Item -ItemType Directory -Path $smokeDir -Force | Out-Null
+          $smokeDoc = Join-Path $smokeDir 'smoke-crate.mstrike'
+          $smokeGlb = Join-Path $smokeDir 'smoke-crate.glb'
+          & $cliDst mesh-new cube 1.2 0.8 0.6 $smokeDoc
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $smokeDoc)) { throw 'CLI mesh-new smoke test failed.' }
+          & $cliDst mesh-export-glb $smokeDoc $smokeGlb
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $smokeGlb)) { throw 'CLI mesh-export-glb smoke test failed.' }
+          Remove-Item -LiteralPath $smokeDir -Recurse -Force
+
+          $meta = Get-Content -LiteralPath 'strike-app.json' -Raw | ConvertFrom-Json
+          $cargoToml = Get-Content -LiteralPath 'Cargo.toml' -Raw
+          $pkgVersion = if ($cargoToml -match '(?m)^version\s*=\s*"([^"]+)"') { $Matches[1] } else { $meta.version }
+          $version = if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $env:GITHUB_REF.Substring('refs/tags/v'.Length)
+          } else {
+            $pkgVersion
+          }
+
+          $guiHash = (Get-FileHash -LiteralPath $guiDst -Algorithm SHA256).Hash.ToLowerInvariant()
+          $guiSize = (Get-Item -LiteralPath $guiDst).Length
+          $cliHash = (Get-FileHash -LiteralPath $cliDst -Algorithm SHA256).Hash.ToLowerInvariant()
+          $cliSize = (Get-Item -LiteralPath $cliDst).Length
+
+          $fileEntries = Get-ChildItem -LiteralPath $stage -Recurse -File | Sort-Object FullName | ForEach-Object {
+            $rel = $_.FullName.Substring($stage.Length + 1).Replace('\', '/')
+            [ordered]@{
+              path = $rel
+              sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              size_bytes = $_.Length
+            }
+          }
+
+          $manifest = [ordered]@{
+            id = $meta.id
+            name = $meta.name
+            repo = $meta.repo
+            version = $version
+            commit = $env:GITHUB_SHA
+            upstream = $meta.upstream
+            upstream_commit = $meta.upstream_commit
+            platform = 'windows-x64'
+            binary_name = 'ModelStrike.exe'
+            cli_binary_name = 'modelstrike-cli.exe'
+            ui_theme = $meta.ui_theme
+            sha256 = $guiHash
+            size_bytes = $guiSize
+            cli_sha256 = $cliHash
+            cli_size_bytes = $cliSize
+            built_at = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            files = @($fileEntries)
+          }
+
+          $manifestJson = $manifest | ConvertTo-Json -Depth 6
+          $manifestPath = Join-Path $stage 'build-manifest.json'
+          [System.IO.File]::WriteAllText($manifestPath, $manifestJson + "`n", [System.Text.UTF8Encoding]::new($false))
+          Copy-Item -LiteralPath $manifestPath -Destination (Join-Path $dist 'build-manifest.json') -Force
+
+          $zipPath = Join-Path $dist 'ModelStrike-windows-x64.zip'
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zipPath -CompressionLevel Optimal
+          $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText(
+            (Join-Path $dist 'ModelStrike-windows-x64.zip.sha256'),
+            "$zipHash  ModelStrike-windows-x64.zip`n",
+            [System.Text.UTF8Encoding]::new($false)
+          )
+
+          Write-Host "GUI ($guiVer): $([math]::Round($guiSize / 1MB, 2)) MiB  sha256=$guiHash"
+          Write-Host "CLI ($cliVer): $([math]::Round($cliSize / 1KB, 2)) KiB  sha256=$cliHash"
+          Write-Host "ZIP: $([math]::Round((Get-Item -LiteralPath $zipPath).Length / 1MB, 2)) MiB  sha256=$zipHash"
+
+      - name: Upload Windows x64 release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ModelStrike-windows-x64
+          path: |
+            dist/ModelStrike-windows-x64.zip
+            dist/build-manifest.json
+            dist/ModelStrike-windows-x64.zip.sha256
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-windows-x64
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows x64 release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ModelStrike-windows-x64
+          path: dist
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/ModelStrike-windows-x64.zip
+            dist/build-manifest.json
+            dist/ModelStrike-windows-x64.zip.sha256

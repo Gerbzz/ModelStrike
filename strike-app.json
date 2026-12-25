@@ -1,0 +1,34 @@
+{
+  "id": "modelstrike",
+  "name": "ModelStrike",
+  "repo": "Gerbzz/ModelStrike",
+  "category": "3D Modeling & Asset Authoring",
+  "lane": "bucket_b",
+  "upstream": "effectcraft (vendored crates/model, crates/geom)",
+  "upstream_commit": "4b58cd2eb733bdc7ad39161e93dd8e2ff4af6416",
+  "version": "0.1.0",
+  "stack": "rust-eframe-egui + web-canvas-3d",
+  "binary_name": "ModelStrike.exe",
+  "cli_binary_name": "modelstrike-cli.exe",
+  "cargo_gui_bin": "modelstrike-ui",
+  "cargo_cli_bin": "modelstrike",
+  "portable_zip_pattern": "ModelStrike-windows-x64.zip",
+  "appdata_dir": "%APPDATA%\\ModelStrike",
+  "ui_theme": "pwds-dark-studio",
+  "release_workflow": ".github/workflows/release-windows.yml",
+  "publisher": "PWDS",
+  "bundle_id": "com.pwds.modelstrike",
+  "former_ids": [
+    "blendstrike"
+  ],
+  "former_names": [
+    "BlendStrike"
+  ],
+  "msrv": "1.95",
+  "file_associations": [
+    ".mstrike",
+    ".obj",
+    ".gltf",
+    ".glb"
+  ]
+}

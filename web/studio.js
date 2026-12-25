@@ -830,12 +830,29 @@
         : "#94a3b8";
       const row = document.createElement("div");
       row.className = `object-item ${state.selectedObject === obj.id ? "is-active" : ""}`;
-      row.innerHTML = `
-        <span class="obj-left"><i class="obj-swatch" style="background:${rgb}"></i>${obj.name}</span>
-        <span class="obj-meta">${obj.vertices.length}v · ${obj.triangles.length}t</span>
-      `;
+      const leftSpan = document.createElement("span");
+      leftSpan.className = "obj-left";
+      const swatchEl = document.createElement("i");
+      swatchEl.className = "obj-swatch";
+      swatchEl.style.background = rgb;
+      leftSpan.appendChild(swatchEl);
+      leftSpan.appendChild(document.createTextNode(obj.name));
+
+      const metaSpan = document.createElement("span");
+      metaSpan.className = "obj-meta";
+      metaSpan.textContent = `${obj.vertices.length}v · ${obj.triangles.length}t`;
+
+      row.appendChild(leftSpan);
+      row.appendChild(metaSpan);
       row.addEventListener("click", () => {
         state.selectedObject = obj.id;
+        state.page = 0;
+        if (state.mode === "vertex" && !obj.vertices.some((v) => v.id === state.selectedVertex)) {
+          state.selectedVertex = obj.vertices[0]?.id ?? null;
+        } else if (state.mode === "face" && !obj.triangles.some((t) => t.id === state.selectedFace)) {
+          state.selectedFace = obj.triangles[0]?.id ?? null;
+        }
+        syncMaterialInputsFromObject(obj);
         syncAllUI();
       });
       objContainer.appendChild(row);
@@ -927,10 +944,53 @@
     renderViewport();
   }
 
+  function rgb01ToHex(rgba) {
+    const clampByte = (v) => Math.max(0, Math.min(255, Math.round((Number(v) || 0) * 255)));
+    return (
+      "#" +
+      [rgba[0], rgba[1], rgba[2]]
+        .map((c) => clampByte(c).toString(16).padStart(2, "0"))
+        .join("")
+    );
+  }
+
+  function syncMaterialInputsFromObject(obj) {
+    if (!state.doc || !obj) return;
+    const matId = obj.triangles[0]?.material;
+    const mat = state.doc.materials.find((m) => m.id === matId);
+    if (!mat) return;
+    const hex = rgb01ToHex(mat.base_color);
+    document.getElementById("matColorPicker").value = hex;
+    document.getElementById("matColorHex").textContent = hex.toUpperCase();
+    const metallic = Number.isFinite(mat.metallic) ? mat.metallic : 0;
+    const roughness = Number.isFinite(mat.roughness) ? mat.roughness : 0.8;
+    document.getElementById("matMetallic").value = String(metallic);
+    document.getElementById("matMetallicVal").textContent = metallic.toFixed(2);
+    document.getElementById("matRoughness").value = String(roughness);
+    document.getElementById("matRoughnessVal").textContent = roughness.toFixed(2);
+    document.querySelectorAll("[data-preset]").forEach((chip) => {
+      const p = PBR_PRESETS[chip.dataset.preset];
+      const matches =
+        p &&
+        p.hex.toLowerCase() === hex.toLowerCase() &&
+        Math.abs(p.metallic - metallic) < 0.015 &&
+        Math.abs(p.roughness - roughness) < 0.015;
+      chip.classList.toggle("is-active", Boolean(matches));
+    });
+  }
+
   function selectVertex(id) {
     state.mode = "vertex";
     state.selectedVertex = id;
     state.selectedFace = null;
+    if (state.doc) {
+      const owner = state.doc.objects.find((o) => o.vertices.some((v) => v.id === id));
+      if (owner && state.selectedObject !== owner.id) {
+        state.selectedObject = owner.id;
+        state.page = 0;
+        syncMaterialInputsFromObject(owner);
+      }
+    }
     syncAllUI();
   }
 
@@ -938,6 +998,14 @@
     state.mode = "face";
     state.selectedFace = id;
     state.selectedVertex = null;
+    if (state.doc) {
+      const owner = state.doc.objects.find((o) => o.triangles.some((t) => t.id === id));
+      if (owner && state.selectedObject !== owner.id) {
+        state.selectedObject = owner.id;
+        state.page = 0;
+        syncMaterialInputsFromObject(owner);
+      }
+    }
     syncAllUI();
   }
 
@@ -969,70 +1037,144 @@
   }
 
   function exportGltfJson(doc) {
-    const obj = doc.objects[0];
-    const vLookup = new Map(obj.vertices.map((v) => [v.id, v]));
-    const positions = [];
-    const normals = [];
-    const indices = [];
-    let min = [Infinity, Infinity, Infinity];
-    let max = [-Infinity, -Infinity, -Infinity];
+    const rawMaterials =
+      doc.materials && doc.materials.length
+        ? doc.materials
+        : [{ id: 1, name: "Default", base_color: [0.8, 0.8, 0.8, 1], metallic: 0, roughness: 0.8 }];
+    const matIndexById = new Map();
+    const gltfMaterials = rawMaterials.map((mat, idx) => {
+      matIndexById.set(mat.id, idx);
+      return {
+        name: mat.name || `Material_${idx}`,
+        pbrMetallicRoughness: {
+          baseColorFactor: mat.base_color,
+          metallicFactor: Number.isFinite(mat.metallic) ? mat.metallic : 0,
+          roughnessFactor: Number.isFinite(mat.roughness) ? mat.roughness : 0.8,
+        },
+      };
+    });
 
-    for (const t of obj.triangles) {
-      const pts = t.vertices.map((id) => vLookup.get(id).position);
-      const n = norm3(cross3(sub3(pts[1], pts[0]), sub3(pts[2], pts[0])));
-      for (const p of pts) {
-        indices.push(indices.length);
-        positions.push(p[0], p[1], p[2]);
-        normals.push(n[0], n[1], n[2]);
-        for (let k = 0; k < 3; k++) {
-          min[k] = Math.min(min[k], p[k]);
-          max[k] = Math.max(max[k], p[k]);
+    const nodes = [];
+    const meshes = [];
+    const bufferViews = [];
+    const accessors = [];
+    const chunks = [];
+    let byteOffset = 0;
+
+    const pushChunk = (typedArr, target) => {
+      const u8 = new Uint8Array(typedArr.buffer, typedArr.byteOffset, typedArr.byteLength);
+      const viewIndex = bufferViews.length;
+      bufferViews.push({ buffer: 0, byteOffset, byteLength: u8.byteLength, target });
+      chunks.push(u8);
+      byteOffset += u8.byteLength;
+      const pad = (4 - (byteOffset % 4)) % 4;
+      if (pad > 0) {
+        chunks.push(new Uint8Array(pad));
+        byteOffset += pad;
+      }
+      return viewIndex;
+    };
+
+    for (const obj of doc.objects) {
+      if (!obj.triangles.length) continue;
+      const vLookup = new Map(obj.vertices.map((v) => [v.id, v]));
+      const byMaterial = new Map();
+      for (const t of obj.triangles) {
+        const matIdx = matIndexById.get(t.material) ?? 0;
+        if (!byMaterial.has(matIdx)) byMaterial.set(matIdx, []);
+        byMaterial.get(matIdx).push(t);
+      }
+
+      const primitives = [];
+      for (const [matIdx, tris] of byMaterial.entries()) {
+        const positions = [];
+        const normals = [];
+        const uvs = [];
+        const indices = [];
+        let min = [Infinity, Infinity, Infinity];
+        let max = [-Infinity, -Infinity, -Infinity];
+
+        for (const t of tris) {
+          const verts = t.vertices.map((id) => vLookup.get(id)).filter(Boolean);
+          if (verts.length !== 3) continue;
+          const pts = verts.map((v) => v.position);
+          const n = norm3(cross3(sub3(pts[1], pts[0]), sub3(pts[2], pts[0])));
+          for (const v of verts) {
+            const p = v.position;
+            const uv = v.uv || [0, 0];
+            indices.push(indices.length);
+            positions.push(p[0], p[1], p[2]);
+            normals.push(n[0], n[1], n[2]);
+            uvs.push(uv[0], uv[1]);
+            for (let k = 0; k < 3; k++) {
+              min[k] = Math.min(min[k], p[k]);
+              max[k] = Math.max(max[k], p[k]);
+            }
+          }
         }
+        if (!indices.length) continue;
+
+        const posView = pushChunk(new Float32Array(positions), 34962);
+        const nrmView = pushChunk(new Float32Array(normals), 34962);
+        const uvView = pushChunk(new Float32Array(uvs), 34962);
+        const idxView = pushChunk(new Uint32Array(indices), 34963);
+
+        const posAcc = accessors.length;
+        accessors.push({
+          bufferView: posView,
+          componentType: 5126,
+          count: positions.length / 3,
+          type: "VEC3",
+          min: Array.from(new Float32Array(min)),
+          max: Array.from(new Float32Array(max)),
+        });
+        const nrmAcc = accessors.length;
+        accessors.push({ bufferView: nrmView, componentType: 5126, count: normals.length / 3, type: "VEC3" });
+        const uvAcc = accessors.length;
+        accessors.push({ bufferView: uvView, componentType: 5126, count: uvs.length / 2, type: "VEC2" });
+        const idxAcc = accessors.length;
+        accessors.push({ bufferView: idxView, componentType: 5125, count: indices.length, type: "SCALAR" });
+
+        primitives.push({
+          attributes: { POSITION: posAcc, NORMAL: nrmAcc, TEXCOORD_0: uvAcc },
+          indices: idxAcc,
+          material: matIdx,
+          mode: 4,
+        });
+      }
+
+      if (primitives.length) {
+        const meshIndex = meshes.length;
+        meshes.push({ name: obj.name, primitives });
+        nodes.push({ name: obj.name, mesh: meshIndex });
       }
     }
 
-    const f32Pos = new Float32Array(positions);
-    const f32Nrm = new Float32Array(normals);
-    const u32Idx = new Uint32Array(indices);
-    const totalBytes = f32Pos.byteLength + f32Nrm.byteLength + u32Idx.byteLength;
-    const raw = new Uint8Array(totalBytes);
-    raw.set(new Uint8Array(f32Pos.buffer), 0);
-    raw.set(new Uint8Array(f32Nrm.buffer), f32Pos.byteLength);
-    raw.set(new Uint8Array(u32Idx.buffer), f32Pos.byteLength + f32Nrm.byteLength);
+    const raw = new Uint8Array(byteOffset);
+    let cursor = 0;
+    for (const chunk of chunks) {
+      raw.set(chunk, cursor);
+      cursor += chunk.byteLength;
+    }
 
     let binStr = "";
-    for (let i = 0; i < raw.length; i++) binStr += String.fromCharCode(raw[i]);
+    const step = 0x8000;
+    for (let i = 0; i < raw.length; i += step) {
+      binStr += String.fromCharCode(...raw.subarray(i, i + step));
+    }
     const dataUri = "data:application/octet-stream;base64," + btoa(binStr);
 
-    const mat = doc.materials[0] || { name: "Default", base_color: [0.8, 0.8, 0.8, 1], metallic: 0, roughness: 0.8 };
     return JSON.stringify(
       {
         asset: { version: "2.0", generator: "ModelStrike 3D Studio" },
         scene: 0,
-        scenes: [{ nodes: [0] }],
-        nodes: [{ name: obj.name, mesh: 0 }],
-        materials: [
-          {
-            name: mat.name,
-            pbrMetallicRoughness: {
-              baseColorFactor: mat.base_color,
-              metallicFactor: mat.metallic,
-              roughnessFactor: mat.roughness,
-            },
-          },
-        ],
-        meshes: [{ name: obj.name, primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, indices: 2, material: 0, mode: 4 }] }],
-        buffers: [{ byteLength: totalBytes, uri: dataUri }],
-        bufferViews: [
-          { buffer: 0, byteOffset: 0, byteLength: f32Pos.byteLength, target: 34962 },
-          { buffer: 0, byteOffset: f32Pos.byteLength, byteLength: f32Nrm.byteLength, target: 34962 },
-          { buffer: 0, byteOffset: f32Pos.byteLength + f32Nrm.byteLength, byteLength: u32Idx.byteLength, target: 34963 },
-        ],
-        accessors: [
-          { bufferView: 0, componentType: 5126, count: positions.length / 3, type: "VEC3", min, max },
-          { bufferView: 1, componentType: 5126, count: normals.length / 3, type: "VEC3" },
-          { bufferView: 2, componentType: 5125, count: indices.length, type: "SCALAR" },
-        ],
+        scenes: [{ nodes: nodes.map((_, idx) => idx) }],
+        nodes,
+        materials: gltfMaterials,
+        meshes,
+        buffers: [{ byteLength: byteOffset, uri: dataUri }],
+        bufferViews,
+        accessors,
       },
       null,
       2
@@ -1306,12 +1448,22 @@
   // Outliner modes, filter & paging
   document.getElementById("modeVertices").addEventListener("click", () => {
     state.mode = "vertex";
-    if (!state.selectedVertex && state.doc) state.selectedVertex = state.doc.objects[0].vertices[0]?.id ?? null;
+    if (state.doc) {
+      const activeObj = state.doc.objects.find((o) => o.id === state.selectedObject) || state.doc.objects[0];
+      if (activeObj && !activeObj.vertices.some((v) => v.id === state.selectedVertex)) {
+        state.selectedVertex = activeObj.vertices[0]?.id ?? null;
+      }
+    }
     syncAllUI();
   });
   document.getElementById("modeFaces").addEventListener("click", () => {
     state.mode = "face";
-    if (!state.selectedFace && state.doc) state.selectedFace = state.doc.objects[0].triangles[0]?.id ?? null;
+    if (state.doc) {
+      const activeObj = state.doc.objects.find((o) => o.id === state.selectedObject) || state.doc.objects[0];
+      if (activeObj && !activeObj.triangles.some((t) => t.id === state.selectedFace)) {
+        state.selectedFace = activeObj.triangles[0]?.id ?? null;
+      }
+    }
     syncAllUI();
   });
   document.getElementById("outlinerFilter").addEventListener("input", (e) => {
@@ -1493,7 +1645,17 @@
     try {
       const text = await file.text();
       if (file.name.endsWith(".json")) {
-        state.doc = JSON.parse(text);
+        const parsed = JSON.parse(text);
+        if (
+          !parsed ||
+          !Array.isArray(parsed.objects) ||
+          !parsed.objects.length ||
+          parsed.objects.some((o) => !Array.isArray(o.vertices) || !Array.isArray(o.triangles))
+        ) {
+          throw new Error("JSON file is not a valid ModelStrike editable mesh document.");
+        }
+        if (!Array.isArray(parsed.materials)) parsed.materials = [];
+        state.doc = parsed;
       } else {
         const scale = Number(document.getElementById("importUnitScale").value) || 1;
         state.doc = parseObjToDoc(text, scale, file.name);
@@ -1502,9 +1664,15 @@
       state.savedSnapshot = JSON.stringify(state.doc);
       state.undoStack = [];
       state.redoStack = [];
+      state.selectedObject = state.doc.objects[0]?.id ?? 1;
       state.selectedFace = state.doc.objects[0]?.triangles[0]?.id ?? null;
+      state.selectedVertex = null;
+      state.mode = "face";
+      state.page = 0;
+      syncMaterialInputsFromObject(state.doc.objects[0]);
       frameCameraToDoc();
-      setStatus(`Imported ${file.name} (${state.doc.objects[0].triangles.length} triangles).`);
+      const totalTris = state.doc.objects.reduce((s, o) => s + o.triangles.length, 0);
+      setStatus(`Imported ${file.name} (${state.doc.objects.length} object(s), ${totalTris} triangles).`);
       syncAllUI();
     } catch (err) {
       setStatus(`Import failed: ${err.message}`, "err");

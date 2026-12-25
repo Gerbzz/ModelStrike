@@ -33,3 +33,10 @@ jobs:
         run: python -m pip install Pillow==12.3.0
       - name: Verify approved source, derivatives and runtime bindings
         run: python scripts/check_approved_branding.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify 2026 Web Dark-Studio workbench and release contracts
+        run: |
+          node --check web/studio.js
+          node --test tests/web_studio_test.mjs
