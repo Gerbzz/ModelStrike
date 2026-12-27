@@ -29,8 +29,8 @@ function contrastRatio(fgHex, bgHex) {
 }
 
 test("approved branding assets and runtime bindings remain exact", () => {
-  const EXPECTED_PNG = "3d6338d9e314369ffe04da23036ef923684f53377e350a36fcd910d26d6f6d83";
-  const EXPECTED_WEBP = "037027d2122253231dceef3b46ae2b34a635c56515d88073dbd920709a4ee152";
+  const EXPECTED_PNG = "fb549d8104217ad0d06bc53982202757719d5da250421757f237af8f62d7535b";
+  const EXPECTED_WEBP = "97c1feb3c70e76127f635707c6146889063783209998c59d8c8ed866c5f4df78";
 
   assert.equal(sha256("assets/branding/ModelStrike.png"), EXPECTED_PNG);
   assert.equal(sha256("docs/branding/ModelStrike-website.webp"), EXPECTED_WEBP);
