@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="154" viewBox="0 0 960 154" role="img" aria-labelledby="title desc">
+  <title id="title">Three core workflows in ModelStrike</title>
+  <desc id="desc">Sculpt parametric triangle meshes, apply PBR materials and floor alignment, and export validated glTF 2.0 or OBJ props.</desc>
+  <defs>
+    <linearGradient id="base" x2="1" y2=".35">
+      <stop stop-color="#0f1520"/>
+      <stop offset=".55" stop-color="#0e141f"/>
+      <stop offset="1" stop-color="#0d1320"/>
+    </linearGradient>
+    <radialGradient id="cyan">
+      <stop stop-color="#06B6D4" stop-opacity=".30"/>
+      <stop offset="1" stop-color="#06B6D4" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="slateBlue">
+      <stop stop-color="#38bdf8" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="edge"><rect x="1" y="1" width="958" height="152" rx="22"/></clipPath>
+  </defs>
+  <g clip-path="url(#edge)">
+    <path fill="url(#base)" d="M0 0h960v154H0z"/>
+    <ellipse fill="url(#cyan)" cx="160" cy="45" rx="185" ry="110"/>
+    <ellipse fill="url(#slateBlue)" cx="480" cy="40" rx="180" ry="118"/>
+    <ellipse fill="url(#cyan)" cx="800" cy="44" rx="170" ry="110"/>
+    <path fill="none" stroke="#fff" stroke-opacity=".17" d="M320 39v76m320-76v76"/>
+    <g fill="none" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+      <!-- Pillar 1: Isometric 3D mesh cube -->
+      <g stroke="#22D3EE">
+        <path d="M160 24 185 38v28l-25 14-25-14V38z"/>
+        <path d="M135 38l25 14 25-14M160 52v28"/>
+      </g>
+      <!-- Pillar 2: PBR material sphere snapped to Y=0 floor grid -->
+      <g stroke="#7dd3fc">
+        <circle cx="480" cy="47" r="20"/>
+        <path d="M472 39a10 10 0 0 1 12-4"/>
+        <path d="M446 77h68"/>
+      </g>
+      <!-- Pillar 3: Validated glTF / OBJ export box -->
+      <g stroke="#22D3EE">
+        <path d="M775 56v14a8 8 0 0 0 8 8h34a8 8 0 0 0 8-8V56"/>
+        <path d="M800 62V28m-12 12 12-12 12 12"/>
+      </g>
+    </g>
+    <g text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="600" fill="#f4f8fc">
+      <text x="160" y="124">Sculpt</text>
+      <text x="480" y="124">PBR &amp; Snap</text>
+      <text x="800" y="124">glTF &amp; OBJ</text>
+    </g>
+  </g>
+  <rect x="1" y="1" width="958" height="152" rx="22" stroke="#334155" stroke-width="2" fill="none"/>
+</svg>
