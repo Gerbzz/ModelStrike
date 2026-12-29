@@ -34,12 +34,17 @@ fn main() -> eframe::Result<()> {
         Box::new(move |_| {
             let mut app = ModelStrikeApp::default();
             if let Some(path) = &startup_path {
-                let is_obj = path
+                let ext = path
                     .extension()
                     .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("obj"));
-                if is_obj {
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if ext == "obj" {
+                    app.set_mesh_mode(false);
                     let _ = app.open_obj(path);
+                } else if ext == "json" {
+                    app.set_mesh_mode(false);
+                    let _ = app.open_transform_project(path);
                 } else {
                     let _ = app.open_mesh_document(path);
                 }

@@ -208,7 +208,7 @@ pub fn studio_card(ui: &mut egui::Ui, title: &str, add_contents: impl FnOnce(&mu
         .fill(BG_ELEVATED)
         .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
         .rounding(egui::Rounding::same(7.0))
-        .inner_margin(egui::Margin::same(10.0))
+        .inner_margin(egui::Margin::symmetric(9.0, 6.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             if !title.is_empty() {
@@ -218,13 +218,14 @@ pub fn studio_card(ui: &mut egui::Ui, title: &str, add_contents: impl FnOnce(&mu
                         .size(12.5)
                         .color(TEXT_PRIMARY),
                 );
-                ui.add_space(5.0);
+                ui.add_space(3.0);
             }
             add_contents(ui);
         });
 }
 
 /// Primary Strike Orange CTA — use at most ONCE per active screen.
+/// Avoids double-dimming disabled text since `ui.add_enabled(false, ...)` already fades widgets.
 pub fn primary_button(
     ui: &mut egui::Ui,
     label: impl Into<String>,
@@ -232,7 +233,7 @@ pub fn primary_button(
 ) -> egui::Response {
     let text = egui::RichText::new(label.into())
         .strong()
-        .color(if enabled { INK_ON_STRIKE } else { TEXT_MUTED });
+        .color(if enabled { INK_ON_STRIKE } else { TEXT_PRIMARY });
     let fill = if enabled { ACCENT_STRIKE } else { BG_ELEVATED };
     ui.add_enabled(
         enabled,
@@ -244,6 +245,66 @@ pub fn primary_button(
             ))
             .rounding(egui::Rounding::same(6.0)),
     )
+}
+
+/// Uniform-bordered PBR material preset chip with painted circular color swatch dot
+/// and high-contrast cobalt active fill/stroke (matching Web Studio).
+pub fn pbr_preset_chip(
+    ui: &mut egui::Ui,
+    label: &str,
+    swatch: egui::Color32,
+    active: bool,
+) -> egui::Response {
+    let font_id = egui::FontId::proportional(11.5);
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        font_id,
+        if active { TEXT_PRIMARY } else { TEXT_SECONDARY },
+    );
+    let desired = egui::vec2(24.0 + galley.size().x + 8.0, 24.0);
+    let (rect, response) = ui.allocate_exact_size(desired, egui::Sense::click());
+    let fill = if active {
+        SELECTION_BG
+    } else if response.hovered() {
+        BG_HOVER
+    } else {
+        BG_PANEL
+    };
+    let stroke = if active {
+        ACCENT_COBALT
+    } else if response.hovered() {
+        BORDER_STRONG
+    } else {
+        BORDER_SUBTLE
+    };
+    let fg = if active || response.hovered() {
+        TEXT_PRIMARY
+    } else {
+        TEXT_SECONDARY
+    };
+
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        egui::Rounding::same(5.0),
+        fill,
+        egui::Stroke::new(1.0_f32, stroke),
+    );
+    let dot_center = egui::pos2(rect.left() + 11.0, rect.center().y);
+    painter.circle_filled(dot_center, 4.2, swatch);
+    painter.circle_stroke(
+        dot_center,
+        4.2,
+        egui::Stroke::new(0.8_f32, egui::Color32::from_rgba_premultiplied(255, 255, 255, 70)),
+    );
+    painter.text(
+        egui::pos2(rect.left() + 20.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(11.5),
+        fg,
+    );
+    response
 }
 
 /// High-contrast cobalt action button for inspector commit controls (keeps orange CTA singular).

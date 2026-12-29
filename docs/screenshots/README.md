@@ -2,18 +2,20 @@
 
 `modelstrike-mesh-editor.png` and `native-*.png` are unedited captures from the running native `eframe`/`egui` renderer (`modelstrike-capture`), and `web-*.png` / `../assets/modelstrike-studio.png` are unedited headless Chromium captures from `tests/e2e_web_smoke.mjs`.
 
-## Round 1 Impeccable Cobalt-Slate Studio Captures (2026-12-29)
+## Round 2 Impeccable Cobalt-Slate Studio Captures (2026-12-29)
 
 - **Native desktop (`modelstrike-capture`)**:
-  - `docs/assets/modelstrike-mesh-editor.png` & `docs/screenshots/modelstrike-mesh-editor.png` (`1280 × 820`, `fixtures/synthetic-cuboid.mstrike`, `vertex:2`)
-  - `docs/screenshots/native-studio-showcase-1280x820.png` (`1280 × 820`, multi-object tactical crate showcase with `+N` normal arrow & Hammer-unit scale datum bar)
-  - `docs/screenshots/native-studio-min-980x640.png` (`980 × 640`, minimum window size verifying non-colliding toolbar & HUD)
-  - `docs/screenshots/native-empty-state-1280x820.png` (`1280 × 820`, empty state & locked-axis primitive builder)
-  - `docs/screenshots/native-obj-utility-1280x820.png` (`1280 × 820`, OBJ Batch Utility with live translation/scale 3D preview & SHA-256 fingerprint)
+  - `docs/assets/modelstrike-mesh-editor.png` & `docs/screenshots/modelstrike-mesh-editor.png` (`1280 × 820`, `fixtures/synthetic-cuboid.mstrike`, `vertex:2`, all 4 cards + live `float32 GLB OK` above the fold)
+  - `docs/screenshots/native-studio-showcase-1280x820.png` (`1280 × 820`, multi-object tactical crate showcase with 1-row toolbar, swatch-dot PBR chips, `+N` normal arrow, Hammer-unit scale datum bar, and Card 4 above the fold)
+  - `docs/screenshots/native-studio-min-980x640.png` (`980 × 640`, minimum window size verifying 2-row toolbar with zero trailing dividers & zero clipping)
+  - `docs/screenshots/native-empty-state-1280x820.png` (`1280 × 820`, empty state & locked-axis primitive builder with uniform disabled ribbon styling)
+  - `docs/screenshots/native-obj-empty-1280x820.png` (`1280 × 820`, OBJ Batch Utility empty state with wired `Open Source OBJ…` & `Open Transform Project…`)
+  - `docs/screenshots/native-obj-utility-1280x820.png` (`1280 × 820`, OBJ Batch Utility with live translation/scale 3D preview, `OBJ Preview` HUD, aligned path pickers, SHA-256 fingerprint, and above-the-fold CTA)
 - **Portable Web Studio (`tests/e2e_web_smoke.mjs` with `CAPTURE_SCREENSHOTS=1`)**:
   - `docs/assets/modelstrike-studio.png`, `docs/screenshots/modelstrike-studio-2026.png`, & `docs/screenshots/web-studio-1440x900.png` (`1440 × 900`)
-  - `docs/screenshots/web-studio-1024x768.png` (`1024 × 768` compact viewport)
-  - `docs/screenshots/web-obj-utility-1440x900.png` (`1440 × 900` OBJ Batch Utility with real OBJ validation & SHA-256)
+  - `docs/screenshots/web-studio-1024x768.png` (`1024 × 768` clean compact showcase viewport)
+  - `docs/screenshots/web-empty-state-1440x900.png` (`1440 × 900` empty scene with disabled mesh controls, hidden viewport toolbar, and Custom Primitive Builder)
+  - `docs/screenshots/web-obj-utility-1440x900.png` (`1440 × 900` OBJ Batch Utility with isolated header, live interactive 3D OBJ preview, structured metrics, copyable SHA-256, and promoted Strike Orange CTA)
   - `docs/screenshots/web-shortcuts-dialog.png` (`1440 × 900` native `<dialog>` keyboard controls overlay)
 
 ## Historical Baseline (2026-10-15)

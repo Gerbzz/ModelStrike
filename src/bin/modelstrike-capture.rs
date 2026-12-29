@@ -81,6 +81,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut obj_path: Option<PathBuf> = None;
     let mut showcase = false;
     let mut empty = false;
+    let mut obj_empty = false;
     let mut show_shortcuts = false;
     let mut selection: Option<String> = None;
     let mut tx = 0.0_f64;
@@ -134,6 +135,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 "--showcase" => showcase = true,
                 "--empty" => empty = true,
+                "--obj-empty" => obj_empty = true,
                 "--shortcuts" => show_shortcuts = true,
                 "--overwrite" => overwrite = true,
                 other => return Err(format!("unknown flag: {other}").into()),
@@ -158,6 +160,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if showcase {
         app.load_showcase()?;
+    } else if obj_empty {
+        app.set_mesh_mode(false);
     } else if let Some(obj) = obj_path {
         app.set_mesh_mode(false);
         app.open_obj(&obj)?;

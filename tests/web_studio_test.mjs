@@ -260,6 +260,8 @@ function createStudioHarness() {
       if (selector === "[data-preset]") return allElements.filter((e) => e.dataset.preset);
       if (selector === ".ws-tab") return allElements.filter((e) => e.classList.contains("ws-tab"));
       if (selector === ".prim-chip") return allElements.filter((e) => e.classList.contains("prim-chip"));
+      if (selector === ".prim-chip[data-prim]") return allElements.filter((e) => e.classList.contains("prim-chip") && e.dataset.prim);
+      if (selector === "[data-empty-prim]") return allElements.filter((e) => e.dataset.emptyPrim);
       return [];
     },
     querySelector(selector) {
@@ -389,10 +391,38 @@ test("web studio runtime exports multi-object glTF 2.0 & OBJ and synchronizes ve
   assert.equal(elementsById.get("matMetallicVal").textContent, "0.95");
   elementsById.get("btnHeaderUndo").click();
   assert.equal(elementsById.get("matMetallicVal").textContent, "0.32");
+
+  // 9. Empty Scene disables ALL mesh-only controls, hides vpToolbar, and clicking PBR presets throws zero errors!
+  elementsById.get("btnHeaderUndo").click(); // undo face extrude so doc is clean (no confirm dialog)
+  elementsById.get("btnClearScene").click();
+  assert.equal(elementsById.get("vpToolbar").hidden, true, "vpToolbar must hide on empty scene");
+  for (const id of [
+    "btnClearScene",
+    "btnApplyVertex",
+    "btnApplyFace",
+    "btnSnapFloor",
+    "btnCenterOrigin",
+    "btnMoveObj",
+    "btnScaleObj",
+    "btnApplyMaterial",
+    "modeVertices",
+    "modeFaces",
+    "outlinerFilter",
+  ]) {
+    assert.equal(elementsById.get(id).disabled, true, `${id} must be disabled on empty scene`);
+  }
+  assert.doesNotThrow(() => {
+    elementsById.get("btnApplyMaterial").click();
+    elementsById.get("btnSnapFloor").click();
+  });
 });
 
-test("web OBJ Batch Utility computes real SHA-256 fingerprint and geometry bounds", async () => {
+test("web OBJ Batch Utility isolates header, promotes singular CTA, and computes real SHA-256 fingerprint", async () => {
   const { elementsById } = createStudioHarness();
+  elementsById.get("tabObjUtility").click();
+  assert.equal(elementsById.get("docBadge").hidden, true, "Mesh doc badge must hide in OBJ Batch Utility");
+  assert.equal(elementsById.get("historyCluster").hidden, true, "Mesh Undo/Redo must hide in OBJ Batch Utility");
+
   elementsById.get("btnBatchGenCube").click();
   await new Promise((r) => setImmediate(r));
   const report = JSON.parse(elementsById.get("batchReportOutput").textContent);
@@ -401,6 +431,7 @@ test("web OBJ Batch Utility computes real SHA-256 fingerprint and geometry bound
   assert.equal(report.triangles_after_fan, 12);
   assert.match(report.source_sha256, /^[0-9a-f]{64}$/, "must compute real 64-hex SHA-256 digest");
   assert.equal(elementsById.get("btnBatchExport").disabled, false);
+  assert.equal(elementsById.get("btnBatchExport").classList.contains("btn-primary"), true, "Download Transformed OBJ promotes to primary CTA once valid OBJ loaded");
   assert.equal(elementsById.get("btnBatchReportDownload").disabled, false);
 });
 

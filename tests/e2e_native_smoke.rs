@@ -267,14 +267,50 @@ fn e2e_native_headless_egui_renders_all_states_min_window_and_escape_dismissal()
     );
     assert!(!app.is_shortcuts_open(), "Escape must dismiss native Shortcuts modal");
 
-    // 4. Switch to OBJ Batch Utility with live transform preview & render at 1280x820 and 980x640
+    // 4. Switch to EMPTY OBJ Batch Utility -> verify OBJ-specific empty state and zero Mesh Studio button leaks!
     app.set_mesh_mode(false);
+    let out_obj_empty = run_frame(&mut app, &ctx, [1280.0, 820.0], vec![]);
+    let empty_texts: Vec<String> = out_obj_empty
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        empty_texts.iter().any(|t| t.contains("Open a Wavefront OBJ")),
+        "Empty OBJ Batch Utility must display OBJ-specific empty state copy"
+    );
+    assert!(
+        !empty_texts.iter().any(|t| t.contains("Create Tactical Crate")
+            || t.contains("Barrel (Cylinder)")
+            || t.contains("Open .mstrike Archive")),
+        "Empty OBJ Batch Utility must NEVER render dead Mesh Studio buttons"
+    );
+
+    // 5. Load OBJ with live transform preview -> verify HUD shows "OBJ Preview" (NOT "Faces (T)")
     app.open_obj(&obj_path).unwrap();
     app.translation = [1.5, 0.5, 0.0];
     app.scale = 1.25;
     app.sync_obj_preview(true);
     let out_obj = run_frame(&mut app, &ctx, [1280.0, 820.0], vec![]);
-    assert!(!out_obj.shapes.is_empty());
+    let loaded_obj_texts: Vec<String> = out_obj
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        loaded_obj_texts.iter().any(|t| t.contains("OBJ Preview")),
+        "Loaded OBJ Batch Utility HUD must display 'OBJ Preview'"
+    );
+    assert!(
+        !loaded_obj_texts.iter().any(|t| t.contains("Faces (T)")),
+        "Loaded OBJ Batch Utility HUD must not falsely display 'Faces (T)'"
+    );
     let out_obj_min = run_frame(&mut app, &ctx, [980.0, 640.0], vec![]);
     assert!(!out_obj_min.shapes.is_empty());
 }

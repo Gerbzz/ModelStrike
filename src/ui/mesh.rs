@@ -1,7 +1,7 @@
 use crate::editor::{Document, EditSession};
 use crate::ui::theme::{self, StudioIcon};
 use crate::ui::viewport::{
-    ElementMode, ViewportEvent, handle_viewport_camera_hotkeys, show_studio_viewport,
+    ElementMode, ViewportEvent, ViewportMode, handle_viewport_camera_hotkeys, show_studio_viewport,
 };
 use crate::viewport_math::OrbitCamera;
 use effectcraft_model::prim::PrimitiveKind;
@@ -866,9 +866,11 @@ impl MeshPanel {
                     .inner_margin(egui::Margin::same(10.0)),
             )
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    self.show_inspector(ui);
-                });
+                egui::ScrollArea::vertical()
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                    .show(ui, |ui| {
+                        self.show_inspector(ui);
+                    });
             });
 
         // 5. Center 3D Studio Viewport
@@ -884,7 +886,7 @@ impl MeshPanel {
                     ui,
                     &mut self.camera,
                     doc_ref,
-                    self.selection_mode,
+                    ViewportMode::Interactive(self.selection_mode),
                     self.selected_vertex,
                     self.selected_face,
                 );
@@ -903,6 +905,8 @@ impl MeshPanel {
                         }
                         ViewportEvent::OpenFileDialog => self.open_dialog(),
                         ViewportEvent::ImportFileDialog => self.import_dialog(),
+                        ViewportEvent::OpenObjDialog
+                        | ViewportEvent::OpenTransformProjectDialog => {}
                     }
                 }
             });
@@ -1224,13 +1228,31 @@ impl MeshPanel {
     }
 
     fn show_inspector(&mut self, ui: &mut egui::Ui) {
-        ui.label(
-            egui::RichText::new("Studio Inspector")
-                .strong()
-                .size(14.0)
-                .color(theme::TEXT_PRIMARY),
-        );
-        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("Studio Inspector")
+                    .strong()
+                    .size(14.0)
+                    .color(theme::TEXT_PRIMARY),
+            );
+            if self.session.is_some() {
+                let tag = match self.selection_mode {
+                    ElementMode::Vertex => self
+                        .selected_vertex
+                        .map(|id| format!("Vertex #{id}"))
+                        .unwrap_or_else(|| "No vertex".into()),
+                    ElementMode::Face => self
+                        .selected_face
+                        .map(|id| format!("Face #{id}"))
+                        .unwrap_or_else(|| "No face".into()),
+                };
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    theme::pill_badge(ui, &tag, theme::TEXT_PRIMARY, theme::SELECTION_BG);
+                });
+            }
+        });
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.add_space(4.0);
 
         if self.session.is_none() {
             theme::studio_card(ui, "Custom Primitive Dimensions", |ui| {
@@ -1274,16 +1296,21 @@ impl MeshPanel {
         // Card 1: Active Element Sculpting
         theme::studio_card(ui, "Topology & Element Sculpt", |ui| {
             if self.selection_mode == ElementMode::Vertex {
-                if let Some(id) = self.selected_vertex {
-                    ui.label(
-                        egui::RichText::new(format!("Selected Vertex #{id}"))
-                            .strong()
-                            .color(theme::ACCENT_TEXT),
-                    );
-                    for axis in 0..3 {
-                        theme::axis_input(ui, axis, &mut self.edit_position[axis], 0.01, " m");
-                    }
-                    ui.add_space(4.0);
+                if self.selected_vertex.is_some() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        for axis in 0..3 {
+                            let color = [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z][axis];
+                            let prefix = ["X ", "Y ", "Z "][axis];
+                            ui.colored_label(color, egui::RichText::new(prefix.trim()).monospace().strong());
+                            ui.add(
+                                egui::DragValue::new(&mut self.edit_position[axis])
+                                    .speed(0.01)
+                                    .suffix(" m"),
+                            );
+                        }
+                    });
+                    ui.add_space(2.0);
                     if theme::action_button(ui, "Apply Vertex Position", true).clicked() {
                         self.error = self.apply_vertex_position().err();
                     }
@@ -1294,19 +1321,7 @@ impl MeshPanel {
                             .color(theme::TEXT_SECONDARY),
                     );
                 }
-            } else if let Some(id) = self.selected_face {
-                ui.label(
-                    egui::RichText::new(format!("Selected Triangle Face #{id}"))
-                        .strong()
-                        .color(theme::ACCENT_TEXT),
-                );
-                ui.label(
-                    egui::RichText::new(
-                        "Insets triangle edges and extrudes cap along outward normal (+N).",
-                    )
-                    .size(11.5)
-                    .color(theme::TEXT_SECONDARY),
-                );
+            } else if self.selected_face.is_some() {
                 ui.horizontal(|ui| {
                     ui.label("Inset ratio");
                     ui.add(
@@ -1314,7 +1329,7 @@ impl MeshPanel {
                     );
                 });
                 ui.horizontal(|ui| {
-                    ui.label("Extrude");
+                    ui.label("Extrude (+N)");
                     ui.add(
                         egui::DragValue::new(&mut self.raise_metres)
                             .speed(0.01)
@@ -1322,8 +1337,11 @@ impl MeshPanel {
                             .suffix(" m"),
                     );
                 });
-                ui.add_space(4.0);
-                if theme::action_button(ui, "Inset & Extrude Face", true).clicked() {
+                ui.add_space(2.0);
+                if theme::action_button(ui, "Inset & Extrude Face", true)
+                    .on_hover_text("Insets triangle edges and extrudes the cap along its +N surface normal")
+                    .clicked()
+                {
                     self.error = self.apply_face_edit().err();
                 }
             } else {
@@ -1335,7 +1353,7 @@ impl MeshPanel {
             }
         });
 
-        ui.add_space(8.0);
+        ui.add_space(4.5);
 
         // Card 2: Object Transform & Prop Grounding
         let mut do_floor = false;
@@ -1359,12 +1377,6 @@ impl MeshPanel {
                     do_center = true;
                 }
             });
-            ui.separator();
-            ui.label(
-                egui::RichText::new("Offset object (metres)")
-                    .size(11.5)
-                    .color(theme::TEXT_SECONDARY),
-            );
             ui.horizontal(|ui| {
                 for axis in 0..3 {
                     ui.add(
@@ -1403,29 +1415,25 @@ impl MeshPanel {
             self.error = self.apply_scale_object().err();
         }
 
-        ui.add_space(8.0);
+        ui.add_space(4.5);
 
-        // Card 3: PBR Metallic-Roughness Material
+        // Card 3: PBR Metallic-Roughness Material (uniform chips + swatch dots + active Cobalt state)
         let mut apply_pbr = false;
         theme::studio_card(ui, "PBR Surface Material", |ui| {
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(4.5, 4.5);
                 for preset in PBR_PRESETS {
                     let sw = egui::Color32::from_rgb(
                         (preset.color[0] * 255.0) as u8,
                         (preset.color[1] * 255.0) as u8,
                         (preset.color[2] * 255.0) as u8,
                     );
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new(preset.name)
-                                    .size(11.5)
-                                    .color(theme::TEXT_PRIMARY),
-                            )
-                            .stroke(egui::Stroke::new(1.2_f32, sw)),
-                        )
-                        .clicked()
-                    {
+                    let is_active = (self.material_color[0] - preset.color[0]).abs() < 0.025
+                        && (self.material_color[1] - preset.color[1]).abs() < 0.025
+                        && (self.material_color[2] - preset.color[2]).abs() < 0.025
+                        && (self.material_metallic - preset.metallic).abs() < 0.02
+                        && (self.material_roughness - preset.roughness).abs() < 0.02;
+                    if theme::pbr_preset_chip(ui, preset.name, sw, is_active).clicked() {
                         self.material_color = preset.color;
                         self.material_metallic = preset.metallic;
                         self.material_roughness = preset.roughness;
@@ -1433,7 +1441,7 @@ impl MeshPanel {
                     }
                 }
             });
-            ui.add_space(4.0);
+            ui.add_space(3.0);
             ui.horizontal(|ui| {
                 ui.label("Base Albedo");
                 ui.color_edit_button_rgba_unmultiplied(&mut self.material_color);
@@ -1452,7 +1460,7 @@ impl MeshPanel {
                 ui.label("Roughness");
                 ui.add(egui::Slider::new(&mut self.material_roughness, 0.04..=1.0).max_decimals(2));
             });
-            ui.add_space(4.0);
+            ui.add_space(2.0);
             if theme::action_button(ui, "Apply PBR Material", true).clicked() {
                 apply_pbr = true;
             }
@@ -1461,7 +1469,7 @@ impl MeshPanel {
             self.error = self.apply_pbr_material().err();
         }
 
-        ui.add_space(8.0);
+        ui.add_space(4.5);
 
         // Card 4: Dimensions, Source 2 Hammer Scale & Live float32 GLB Fidelity Check
         let bounds = self.session.as_ref().and_then(|s| s.document().bounds());
@@ -1490,13 +1498,18 @@ impl MeshPanel {
             if let Some((passed, max_drift_pct, failing)) = fidelity {
                 ui.separator();
                 ui.horizontal(|ui| {
-                    theme::status_dot(ui, if passed { theme::STATUS_OK } else { theme::STATUS_ERR });
+                    theme::status_dot(
+                        ui,
+                        if passed {
+                            theme::STATUS_OK
+                        } else {
+                            theme::STATUS_ERR
+                        },
+                    );
                     let msg = if passed {
-                        format!("float32 GLB fidelity passed ({max_drift_pct:.4}% max drift)")
+                        format!("float32 GLB OK ({max_drift_pct:.4}% max drift)")
                     } else {
-                        format!(
-                            "float32 check failed: {failing} triangle(s) exceed 1% drift ({max_drift_pct:.2}%)"
-                        )
+                        format!("float32 FAIL: {failing} tri(s) ({max_drift_pct:.2}%)")
                     };
                     ui.label(
                         egui::RichText::new(msg)

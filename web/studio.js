@@ -712,6 +712,9 @@
   // --- Studio State (O(1) revision tracking replaces expensive JSON.stringify dirty checks) ---
   const initial = buildShowcaseCrate();
   const state = {
+    activeWorkspace: "mesh",
+    meshStatus: { msg: "Ready — Tactical crate assembly loaded.", kind: "ok" },
+    objStatus: { msg: "Open a Wavefront OBJ or generate a reference cube to inspect and transform.", kind: "ok" },
     doc: initial.doc,
     revision: 1,
     nextRevision: 2,
@@ -726,6 +729,7 @@
     filterQuery: "",
     page: 0,
     primKind: "Cube",
+    emptyPrimKind: "Cube",
     fidelity: { state: "ok", totalTriangles: 24, failingTriangles: 0, maxDriftPct: 0 },
     camera: {
       yaw: 38,
@@ -739,9 +743,22 @@
       showBounds: true,
       activePreset: "threeQuarter",
     },
+    objCamera: {
+      yaw: 38,
+      pitch: 24,
+      distance: 3.0,
+      target: [0, 0, 0],
+      fov: 42,
+      projection: "perspective",
+      shading: "litWire",
+      showGrid: true,
+      showBounds: true,
+      activePreset: "threeQuarter",
+    },
     lastScreenTris: [],
     lastScreenVerts: [],
     gizmoArms: [],
+    objGizmoArms: [],
     pendingGuardAction: null,
   };
 
@@ -901,27 +918,30 @@
     return `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
   }
 
-  function frameCameraToDoc() {
-    const b = computeBounds(state.doc);
+  function frameCameraToBounds(cam, b) {
     if (!b) return;
-    state.camera.target = [0, 1, 2].map((k) => (b.min[k] + b.max[k]) * 0.5);
+    cam.target = [0, 1, 2].map((k) => (b.min[k] + b.max[k]) * 0.5);
     const dx = b.max[0] - b.min[0];
     const dy = b.max[1] - b.min[1];
     const dz = b.max[2] - b.min[2];
     const radius = Math.max(0.15, Math.hypot(dx, dy, dz) * 0.5);
-    const halfFov = ((state.camera.fov * Math.PI) / 180) * 0.5;
-    state.camera.distance = Math.min(250000, Math.max(0.3, (radius / Math.tan(halfFov)) * 1.48));
+    const halfFov = ((cam.fov * Math.PI) / 180) * 0.5;
+    cam.distance = Math.min(250000, Math.max(0.3, (radius / Math.tan(halfFov)) * 1.48));
   }
 
-  // --- Canvas 3D Viewport Renderer ---
+  function frameCameraToDoc() {
+    frameCameraToBounds(state.camera, computeBounds(state.doc));
+  }
+
+  // --- Shared Canvas 3D Viewport Renderer (powers both Mesh Studio & live OBJ Batch Preview) ---
   const canvas = document.getElementById("viewportCanvas");
   const ctx = canvas.getContext("2d");
 
-  function drawLine3D(cam, basis, a, b, stroke, lineWidth, w, h) {
+  function drawLine3D(c2d, cam, basis, a, b, stroke, lineWidth, w, h) {
     const steps = 6;
-    ctx.beginPath();
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = lineWidth;
+    c2d.beginPath();
+    c2d.strokeStyle = stroke;
+    c2d.lineWidth = lineWidth;
     let started = false;
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
@@ -929,20 +949,20 @@
       const q = projectPoint(cam, basis, p, w, h);
       if (q) {
         if (!started) {
-          ctx.moveTo(q.x, q.y);
+          c2d.moveTo(q.x, q.y);
           started = true;
         } else {
-          ctx.lineTo(q.x, q.y);
+          c2d.lineTo(q.x, q.y);
         }
       } else {
         started = false;
       }
     }
-    ctx.stroke();
+    c2d.stroke();
   }
 
   // Operate Mode Signature Move: Live Calibrated Metric + Source 2 Hammer-Unit Scale Datum Bar
-  function drawHammerScaleDatumBar(cam, basis, bounds, w, h) {
+  function drawHammerScaleDatumBar(c2d, cam, basis, bounds, w, h, hudRowId) {
     const p0 = projectPoint(cam, basis, cam.target, w, h);
     const p1 = projectPoint(
       cam,
@@ -981,87 +1001,87 @@
     const leftW = Math.max(barPx, scaleText.length * 6.5);
     const rightW = datumText.length * 6.5 + 8;
     const boxW = padX * 2 + leftW + 14 + rightW;
-    const hudRow = document.getElementById("vpHudRow");
+    const hudRow = document.getElementById(hudRowId);
     const hudH = hudRow && hudRow.offsetHeight ? hudRow.offsetHeight : 28;
     const x = 10;
     const y = h - hudH - boxH - 18;
     if (y < 70 || x + boxW > w - 10) return;
 
-    ctx.beginPath();
-    if (typeof ctx.roundRect === "function") {
-      ctx.roundRect(x, y, boxW, boxH, 6);
+    c2d.beginPath();
+    if (typeof c2d.roundRect === "function") {
+      c2d.roundRect(x, y, boxW, boxH, 6);
     } else {
-      ctx.rect(x, y, boxW, boxH);
+      c2d.rect(x, y, boxW, boxH);
     }
-    ctx.fillStyle = "rgba(14, 21, 37, 0.90)";
-    ctx.fill();
-    ctx.strokeStyle = "#25324a";
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    c2d.fillStyle = "rgba(14, 21, 37, 0.90)";
+    c2d.fill();
+    c2d.strokeStyle = "#25324a";
+    c2d.lineWidth = 1;
+    c2d.stroke();
 
     const rx0 = x + padX;
     const rx1 = rx0 + barPx;
     const ry = y + boxH - 8;
-    ctx.beginPath();
-    ctx.moveTo(rx0, ry);
-    ctx.lineTo(rx1, ry);
-    ctx.moveTo(rx0, ry - 5);
-    ctx.lineTo(rx0, ry + 1);
-    ctx.moveTo(rx1, ry - 5);
-    ctx.lineTo(rx1, ry + 1);
-    ctx.strokeStyle = "#60a5fa";
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
+    c2d.beginPath();
+    c2d.moveTo(rx0, ry);
+    c2d.lineTo(rx1, ry);
+    c2d.moveTo(rx0, ry - 5);
+    c2d.lineTo(rx0, ry + 1);
+    c2d.moveTo(rx1, ry - 5);
+    c2d.lineTo(rx1, ry + 1);
+    c2d.strokeStyle = "#60a5fa";
+    c2d.lineWidth = 1.4;
+    c2d.stroke();
 
     const mid = (rx0 + rx1) * 0.5;
-    ctx.beginPath();
-    ctx.moveTo(mid, ry - 3.5);
-    ctx.lineTo(mid, ry);
-    ctx.strokeStyle = "#92a4c0";
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    c2d.beginPath();
+    c2d.moveTo(mid, ry - 3.5);
+    c2d.lineTo(mid, ry);
+    c2d.strokeStyle = "#92a4c0";
+    c2d.lineWidth = 1;
+    c2d.stroke();
 
-    ctx.font = "600 10.5px 'Cascadia Mono', Consolas, monospace";
-    ctx.fillStyle = "#f1f5fb";
-    ctx.fillText(scaleText, rx0, y + 13);
+    c2d.font = "600 10.5px 'Cascadia Mono', Consolas, monospace";
+    c2d.fillStyle = "#f1f5fb";
+    c2d.fillText(scaleText, rx0, y + 13);
 
     const sepX = rx0 + leftW + 7;
-    ctx.beginPath();
-    ctx.moveTo(sepX, y + 6);
-    ctx.lineTo(sepX, y + boxH - 6);
-    ctx.strokeStyle = "#25324a";
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    c2d.beginPath();
+    c2d.moveTo(sepX, y + 6);
+    c2d.lineTo(sepX, y + boxH - 6);
+    c2d.strokeStyle = "#25324a";
+    c2d.lineWidth = 1;
+    c2d.stroke();
 
-    ctx.fillStyle = datumCol;
-    ctx.fillText(datumText, sepX + 8, y + 20);
+    c2d.fillStyle = datumCol;
+    c2d.fillText(datumText, sepX + 8, y + 20);
   }
 
-  function renderViewport() {
-    const stage = document.getElementById("viewportStage");
+  function renderSceneToCanvas(targetCanvas, targetStage, doc, cam, opts = {}) {
+    if (!targetCanvas || !targetStage) return { tris: [], verts: [], gizmoArms: [] };
+    const c2d = targetCanvas.getContext("2d");
     const dpr = window.devicePixelRatio || 1;
-    const w = Math.max(200, stage.clientWidth);
-    const h = Math.max(200, stage.clientHeight);
-    if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
-      canvas.width = Math.floor(w * dpr);
-      canvas.height = Math.floor(h * dpr);
+    const w = Math.max(200, targetStage.clientWidth || 640);
+    const h = Math.max(180, targetStage.clientHeight || 420);
+    if (targetCanvas.width !== Math.floor(w * dpr) || targetCanvas.height !== Math.floor(h * dpr)) {
+      targetCanvas.width = Math.floor(w * dpr);
+      targetCanvas.height = Math.floor(h * dpr);
     }
-    ctx.save();
-    ctx.scale(dpr, dpr);
+    c2d.save();
+    c2d.scale(dpr, dpr);
 
     // Cobalt-tinted optical studio backdrop
-    const grad = ctx.createRadialGradient(w * 0.5, h * 0.44, 20, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+    const grad = c2d.createRadialGradient(w * 0.5, h * 0.44, 20, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
     grad.addColorStop(0, "#121b2e");
     grad.addColorStop(1, "#090d16");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
+    c2d.fillStyle = grad;
+    c2d.fillRect(0, 0, w, h);
 
-    const cam = state.camera;
     const basis = cameraBasis(cam);
 
     // Ground Grid (y = 0)
     if (cam.showGrid) {
-      const step = cam.distance > 14 ? 1.0 : 0.25;
+      const step = cam.distance > 40 ? 5.0 : cam.distance > 14 ? 1.0 : 0.25;
       const count = 12;
       const ext = count * step;
       for (let i = -count; i <= count; i++) {
@@ -1070,21 +1090,21 @@
         const major = i % 4 === 0;
         const col = major ? "rgba(84, 108, 148, 0.46)" : "rgba(44, 58, 84, 0.36)";
         const lw = major ? 1.0 : 0.75;
-        drawLine3D(cam, basis, [-ext, 0, off], [ext, 0, off], col, lw, w, h);
-        drawLine3D(cam, basis, [off, 0, -ext], [off, 0, ext], col, lw, w, h);
+        drawLine3D(c2d, cam, basis, [-ext, 0, off], [ext, 0, off], col, lw, w, h);
+        drawLine3D(c2d, cam, basis, [off, 0, -ext], [off, 0, ext], col, lw, w, h);
       }
       const axSpan = Math.max(2.5, cam.distance * 1.25);
-      drawLine3D(cam, basis, [-axSpan, 0, 0], [axSpan, 0, 0], "rgba(255, 122, 122, 0.65)", 1.3, w, h);
-      drawLine3D(cam, basis, [0, 0, -axSpan], [0, 0, axSpan], "rgba(108, 176, 255, 0.65)", 1.3, w, h);
-      drawLine3D(cam, basis, [0, 0, 0], [0, axSpan * 0.45, 0], "rgba(74, 222, 128, 0.48)", 1.15, w, h);
+      drawLine3D(c2d, cam, basis, [-axSpan, 0, 0], [axSpan, 0, 0], "rgba(255, 122, 122, 0.65)", 1.3, w, h);
+      drawLine3D(c2d, cam, basis, [0, 0, -axSpan], [0, 0, axSpan], "rgba(108, 176, 255, 0.65)", 1.3, w, h);
+      drawLine3D(c2d, cam, basis, [0, 0, 0], [0, axSpan * 0.45, 0], "rgba(74, 222, 128, 0.48)", 1.15, w, h);
     }
 
-    state.lastScreenTris = [];
-    state.lastScreenVerts = [];
+    const screenTris = [];
+    const screenVerts = [];
     let bounds = null;
 
-    if (state.doc) {
-      bounds = computeBounds(state.doc);
+    if (doc) {
+      bounds = computeBounds(doc);
       if (cam.showBounds && bounds) {
         const { min, max } = bounds;
         const c = [
@@ -1095,15 +1115,14 @@
         ];
         const edges = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
         for (const [e0, e1] of edges) {
-          drawLine3D(cam, basis, c[e0], c[e1], "rgba(96, 165, 250, 0.36)", 0.95, w, h);
+          drawLine3D(c2d, cam, basis, c[e0], c[e1], "rgba(96, 165, 250, 0.36)", 0.95, w, h);
         }
       }
 
-      const matMap = new Map(state.doc.materials.map((m) => [m.id, m]));
-      const fallbackMat = { base_color: [0.74, 0.78, 0.85, 1], metallic: 0.12, roughness: 0.52 };
-      const tris = [];
+      const matMap = new Map((doc.materials || []).map((m) => [m.id, m]));
+      const fallbackMat = { base_color: [0.74, 0.78, 0.85, 1], metallic: 0.14, roughness: 0.50 };
 
-      for (const obj of state.doc.objects) {
+      for (const obj of doc.objects) {
         const cullBackfaces = obj.triangles.length >= 4 && cam.shading !== "wire";
         const vMap = new Map(obj.vertices.map((v) => [v.id, v]));
         for (const t of obj.triangles) {
@@ -1121,7 +1140,7 @@
           if (!q0 || !q1 || !q2) continue;
 
           const mat = matMap.get(t.material) || fallbackMat;
-          tris.push({
+          screenTris.push({
             id: t.id,
             pts: [q0, q1, q2],
             depth: (q0.depth + q1.depth + q2.depth) / 3,
@@ -1132,47 +1151,48 @@
           });
         }
 
-        for (const v of obj.vertices) {
-          const q = projectPoint(cam, basis, v.position, w, h);
-          if (q) state.lastScreenVerts.push({ id: v.id, x: q.x, y: q.y, depth: q.depth });
+        if (opts.interactive) {
+          for (const v of obj.vertices) {
+            const q = projectPoint(cam, basis, v.position, w, h);
+            if (q) screenVerts.push({ id: v.id, x: q.x, y: q.y, depth: q.depth });
+          }
         }
       }
 
-      tris.sort((a, b) => b.depth - a.depth);
-      state.lastScreenTris = tris;
+      screenTris.sort((a, b) => b.depth - a.depth);
 
       let selectedNormal = null;
       const drawFill = cam.shading !== "wire";
       const drawWire = cam.shading === "litWire" || cam.shading === "wire";
 
-      for (const tri of tris) {
-        ctx.beginPath();
-        ctx.moveTo(tri.pts[0].x, tri.pts[0].y);
-        ctx.lineTo(tri.pts[1].x, tri.pts[1].y);
-        ctx.lineTo(tri.pts[2].x, tri.pts[2].y);
-        ctx.closePath();
+      for (const tri of screenTris) {
+        c2d.beginPath();
+        c2d.moveTo(tri.pts[0].x, tri.pts[0].y);
+        c2d.lineTo(tri.pts[1].x, tri.pts[1].y);
+        c2d.lineTo(tri.pts[2].x, tri.pts[2].y);
+        c2d.closePath();
 
         if (drawFill) {
-          ctx.fillStyle = tri.fill;
-          ctx.fill();
-          ctx.strokeStyle = tri.fill;
-          ctx.lineWidth = 0.45;
-          ctx.stroke();
+          c2d.fillStyle = tri.fill;
+          c2d.fill();
+          c2d.strokeStyle = tri.fill;
+          c2d.lineWidth = 0.45;
+          c2d.stroke();
         }
         if (drawWire) {
-          ctx.strokeStyle =
+          c2d.strokeStyle =
             cam.shading === "wire"
               ? `rgba(${Math.round(tri.mat.base_color[0] * 220 + 35)}, ${Math.round(tri.mat.base_color[1] * 220 + 35)}, ${Math.round(tri.mat.base_color[2] * 220 + 35)}, 0.92)`
               : "rgba(10, 14, 24, 0.56)";
-          ctx.lineWidth = cam.shading === "wire" ? 1.15 : 0.85;
-          ctx.stroke();
+          c2d.lineWidth = cam.shading === "wire" ? 1.15 : 0.85;
+          c2d.stroke();
         }
-        if (state.selectedFace === tri.id) {
-          ctx.fillStyle = "rgba(249, 115, 22, 0.36)";
-          ctx.fill();
-          ctx.strokeStyle = "#fb923c";
-          ctx.lineWidth = 2.0;
-          ctx.stroke();
+        if (opts.interactive && opts.selectedFace === tri.id) {
+          c2d.fillStyle = "rgba(249, 115, 22, 0.36)";
+          c2d.fill();
+          c2d.strokeStyle = "#fb923c";
+          c2d.lineWidth = 2.0;
+          c2d.stroke();
           selectedNormal = { centroid: tri.centroid, normal: tri.normal };
         }
       }
@@ -1183,17 +1203,17 @@
         const cP = projectPoint(cam, basis, selectedNormal.centroid, w, h);
         const tP = projectPoint(cam, basis, tip, w, h);
         if (cP && tP) {
-          ctx.beginPath();
-          ctx.moveTo(cP.x, cP.y);
-          ctx.lineTo(tP.x, tP.y);
-          ctx.strokeStyle = "#f97316";
-          ctx.lineWidth = 2.2;
-          ctx.stroke();
+          c2d.beginPath();
+          c2d.moveTo(cP.x, cP.y);
+          c2d.lineTo(tP.x, tP.y);
+          c2d.strokeStyle = "#f97316";
+          c2d.lineWidth = 2.2;
+          c2d.stroke();
 
-          ctx.beginPath();
-          ctx.arc(cP.x, cP.y, 3.0, 0, Math.PI * 2);
-          ctx.fillStyle = "#fb923c";
-          ctx.fill();
+          c2d.beginPath();
+          c2d.arc(cP.x, cP.y, 3.0, 0, Math.PI * 2);
+          c2d.fillStyle = "#fb923c";
+          c2d.fill();
 
           const dx = tP.x - cP.x;
           const dy = tP.y - cP.y;
@@ -1201,64 +1221,76 @@
           if (dl > 4) {
             const ux = dx / dl, uy = dy / dl;
             const px = -uy, py = ux;
-            ctx.beginPath();
-            ctx.moveTo(tP.x, tP.y);
-            ctx.lineTo(tP.x - ux * 9 + px * 4.5, tP.y - uy * 9 + py * 4.5);
-            ctx.lineTo(tP.x - ux * 9 - px * 4.5, tP.y - uy * 9 - py * 4.5);
-            ctx.closePath();
-            ctx.fillStyle = "#f97316";
-            ctx.fill();
+            c2d.beginPath();
+            c2d.moveTo(tP.x, tP.y);
+            c2d.lineTo(tP.x - ux * 9 + px * 4.5, tP.y - uy * 9 + py * 4.5);
+            c2d.lineTo(tP.x - ux * 9 - px * 4.5, tP.y - uy * 9 - py * 4.5);
+            c2d.closePath();
+            c2d.fillStyle = "#f97316";
+            c2d.fill();
           }
 
-          ctx.font = "600 11px 'Cascadia Mono', Consolas, monospace";
-          ctx.fillStyle = "#fdba74";
-          ctx.fillText("+N", tP.x + 8, tP.y - 4);
+          c2d.font = "600 11px 'Cascadia Mono', Consolas, monospace";
+          c2d.fillStyle = "#fdba74";
+          c2d.fillText("+N", tP.x + 8, tP.y - 4);
         }
       }
 
-      if (state.mode === "vertex" || state.selectedVertex !== null) {
-        for (const v of state.lastScreenVerts) {
-          const isSel = v.id === state.selectedVertex;
+      if (opts.interactive && (opts.mode === "vertex" || opts.selectedVertex !== null)) {
+        for (const v of screenVerts) {
+          const isSel = v.id === opts.selectedVertex;
           if (isSel) {
-            ctx.beginPath();
-            ctx.arc(v.x, v.y, 8.5, 0, Math.PI * 2);
-            ctx.fillStyle = "rgba(249, 115, 22, 0.28)";
-            ctx.fill();
+            c2d.beginPath();
+            c2d.arc(v.x, v.y, 8.5, 0, Math.PI * 2);
+            c2d.fillStyle = "rgba(249, 115, 22, 0.28)";
+            c2d.fill();
 
-            ctx.beginPath();
-            ctx.arc(v.x, v.y, 4.8, 0, Math.PI * 2);
-            ctx.fillStyle = "#f97316";
-            ctx.fill();
-            ctx.strokeStyle = "#f1f5fb";
-            ctx.lineWidth = 1.3;
-            ctx.stroke();
-          } else if (state.mode === "vertex") {
-            ctx.beginPath();
-            ctx.arc(v.x, v.y, 2.6, 0, Math.PI * 2);
-            ctx.fillStyle = "rgba(226, 236, 250, 0.78)";
-            ctx.fill();
+            c2d.beginPath();
+            c2d.arc(v.x, v.y, 4.8, 0, Math.PI * 2);
+            c2d.fillStyle = "#f97316";
+            c2d.fill();
+            c2d.strokeStyle = "#f1f5fb";
+            c2d.lineWidth = 1.3;
+            c2d.stroke();
+          } else if (opts.mode === "vertex") {
+            c2d.beginPath();
+            c2d.arc(v.x, v.y, 2.6, 0, Math.PI * 2);
+            c2d.fillStyle = "rgba(226, 236, 250, 0.78)";
+            c2d.fill();
           }
         }
       }
 
-      // Draw Signature Scale Datum Bar when a prop is loaded
-      drawHammerScaleDatumBar(cam, basis, bounds, w, h);
+      drawHammerScaleDatumBar(c2d, cam, basis, bounds, w, h, opts.hudRowId || "vpHudRow");
     }
 
-    // Top-Right Interactive 3D XYZ Orientation Gizmo
-    drawGizmo(ctx, basis, w - 48, 52, 32);
-
-    ctx.restore();
+    const gizmoArms = drawGizmo(c2d, basis, w - 48, 52, 32);
+    c2d.restore();
+    return { tris: screenTris, verts: screenVerts, gizmoArms };
   }
 
-  function drawGizmo(ctx, basis, cx, cy, radius) {
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius + 5, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(14, 21, 37, 0.88)";
-    ctx.fill();
-    ctx.strokeStyle = "#25324a";
-    ctx.lineWidth = 1;
-    ctx.stroke();
+  function renderViewport() {
+    const stage = document.getElementById("viewportStage");
+    const out = renderSceneToCanvas(canvas, stage, state.doc, state.camera, {
+      interactive: true,
+      mode: state.mode,
+      selectedFace: state.selectedFace,
+      selectedVertex: state.selectedVertex,
+      hudRowId: "vpHudRow",
+    });
+    state.lastScreenTris = out.tris;
+    state.lastScreenVerts = out.verts;
+    state.gizmoArms = out.gizmoArms;
+  }
+
+  function drawGizmo(c2d, basis, cx, cy, radius) {
+    c2d.beginPath();
+    c2d.arc(cx, cy, radius + 5, 0, Math.PI * 2);
+    c2d.fillStyle = "rgba(14, 21, 37, 0.88)";
+    c2d.fill();
+    c2d.strokeStyle = "#25324a";
+    c2d.lineWidth = 1;
+    c2d.stroke();
 
     const axes = [
       { label: "X", dir: [1, 0, 0], color: "#ff7a7a", preset: "right" },
@@ -1277,29 +1309,29 @@
     });
 
     axes.sort((a, b) => b.z - a.z);
-    state.gizmoArms = axes;
 
     for (const arm of axes) {
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(arm.x, arm.y);
-      ctx.strokeStyle = arm.color;
-      ctx.lineWidth = 2;
-      ctx.stroke();
+      c2d.beginPath();
+      c2d.moveTo(cx, cy);
+      c2d.lineTo(arm.x, arm.y);
+      c2d.strokeStyle = arm.color;
+      c2d.lineWidth = 2;
+      c2d.stroke();
 
-      ctx.beginPath();
-      ctx.arc(arm.x, arm.y, 8.2, 0, Math.PI * 2);
-      ctx.fillStyle = arm.color;
-      ctx.fill();
+      c2d.beginPath();
+      c2d.arc(arm.x, arm.y, 8.2, 0, Math.PI * 2);
+      c2d.fillStyle = arm.color;
+      c2d.fill();
 
-      ctx.font = "700 10px 'Segoe UI', Inter, sans-serif";
-      ctx.fillStyle = "#0a0e17";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(arm.label, arm.x, arm.y + 0.5);
+      c2d.font = "700 10px 'Segoe UI', Inter, sans-serif";
+      c2d.fillStyle = "#0a0e17";
+      c2d.textAlign = "center";
+      c2d.textBaseline = "middle";
+      c2d.fillText(arm.label, arm.x, arm.y + 0.5);
     }
-    ctx.textAlign = "start";
-    ctx.textBaseline = "alphabetic";
+    c2d.textAlign = "start";
+    c2d.textBaseline = "alphabetic";
+    return axes;
   }
 
   function pointInTri2D(px, py, pts) {
@@ -1345,10 +1377,18 @@
   }
 
   // --- UI Synchronization ---
-  function setStatus(msg, kind = "ok") {
+  function renderStatus(msg, kind = "ok") {
     document.getElementById("statusMessage").textContent = msg;
     const dot = document.getElementById("statusDot");
     dot.className = `status-dot is-${kind}`;
+  }
+
+  function setStatus(msg, kind = "ok", workspace = state.activeWorkspace) {
+    if (workspace === "obj") state.objStatus = { msg, kind };
+    else state.meshStatus = { msg, kind };
+    if (workspace === state.activeWorkspace) {
+      renderStatus(msg, kind);
+    }
   }
 
   function syncFidelityBadge() {
@@ -1374,6 +1414,10 @@
   function syncAllUI() {
     const hasDoc = Boolean(state.doc);
     document.getElementById("emptyOverlay").hidden = hasDoc;
+    document.getElementById("vpToolbar").hidden = !hasDoc;
+    document.getElementById("vpHudRow").hidden = !hasDoc;
+    document.getElementById("inspectorActiveCards").hidden = !hasDoc;
+    document.getElementById("inspectorEmptyBuilder").hidden = hasDoc;
 
     const dirty = isDirty();
     document.getElementById("docTitle").textContent = hasDoc ? state.docName : "No active mesh";
@@ -1382,11 +1426,44 @@
     stateTag.textContent = !hasDoc ? "Empty" : dirty ? "Unsaved" : "Saved";
     stateTag.className = `status-tag ${!hasDoc ? "is-empty" : dirty ? "is-dirty" : "is-saved"}`;
 
-    document.getElementById("btnHeaderUndo").disabled = state.undoStack.length === 0;
-    document.getElementById("btnHeaderRedo").disabled = state.redoStack.length === 0;
-    document.getElementById("btnExportGltf").disabled = !hasDoc;
-    document.getElementById("btnExportObj").disabled = !hasDoc;
-    document.getElementById("btnSaveJson").disabled = !hasDoc;
+    document.getElementById("btnHeaderUndo").disabled = !hasDoc || state.undoStack.length === 0;
+    document.getElementById("btnHeaderRedo").disabled = !hasDoc || state.redoStack.length === 0;
+
+    // Disable EVERY mesh-dependent control cleanly when workspace is empty (zero silent no-ops / zero crashes!)
+    for (const id of [
+      "btnClearScene",
+      "btnExportGltf",
+      "btnExportObj",
+      "btnSaveJson",
+      "btnApplyVertex",
+      "btnApplyFace",
+      "btnSnapFloor",
+      "btnCenterOrigin",
+      "btnMoveObj",
+      "btnScaleObj",
+      "btnApplyMaterial",
+      "modeVertices",
+      "modeFaces",
+      "outlinerFilter",
+      "vtxX",
+      "vtxY",
+      "vtxZ",
+      "faceInset",
+      "faceRaise",
+      "moveX",
+      "moveY",
+      "moveZ",
+      "scaleFactor",
+      "matColorPicker",
+      "matMetallic",
+      "matRoughness",
+    ]) {
+      const el = document.getElementById(id);
+      if (el) el.disabled = !hasDoc;
+    }
+    document.querySelectorAll("[data-preset]").forEach((chip) => {
+      chip.disabled = !hasDoc;
+    });
 
     const modeV = document.getElementById("modeVertices");
     const modeF = document.getElementById("modeFaces");
@@ -2141,10 +2218,11 @@
     setStatus(next ? "High-contrast studio mode enabled." : "Standard Cobalt-Slate studio mode restored.");
   });
 
-  // Workspace tabs — uses [hidden] cleanly with explicit grid rows!
+  // Workspace tabs — strict isolation matching Native (hides Mesh doc pill & Undo/Redo in OBJ Utility!)
   document.querySelectorAll(".ws-tab").forEach((tab) =>
     tab.addEventListener("click", () => {
       const isMesh = tab.dataset.workspace === "mesh";
+      state.activeWorkspace = isMesh ? "mesh" : "obj";
       document.querySelectorAll(".ws-tab").forEach((t) => {
         t.classList.toggle("is-active", t === tab);
         t.setAttribute("aria-selected", String(t === tab));
@@ -2152,28 +2230,25 @@
       document.getElementById("meshWorkspace").hidden = !isMesh;
       document.getElementById("meshRibbon").hidden = !isMesh;
       document.getElementById("objWorkspace").hidden = isMesh;
+      document.getElementById("docBadge").hidden = !isMesh;
+      document.getElementById("historyCluster").hidden = !isMesh;
       setPrimPopoverOpen(false);
+      const st = isMesh ? state.meshStatus : state.objStatus;
+      renderStatus(st.msg, st.kind);
       if (isMesh) renderViewport();
+      else renderObjPreviewViewport();
     })
   );
 
-  // Primitive popover with synced aria-expanded + dynamic axis locks
-  const primPopover = document.getElementById("primitivePopover");
-  const btnAddPrim = document.getElementById("btnAddPrimitive");
-
-  function setPrimPopoverOpen(open) {
-    primPopover.hidden = !open;
-    btnAddPrim.setAttribute("aria-expanded", String(open));
-  }
-
-  function syncPrimitiveAxisControls(kind) {
+  // Primitive axis helper shared by #primitivePopover AND empty-state #inspectorEmptyBuilder
+  function syncPrimitiveAxisPair(kind, ids) {
     const specs = PRIMITIVE_AXIS_SPECS[kind] || PRIMITIVE_AXIS_SPECS.Cube;
-    const wEl = document.getElementById("primW");
-    const hEl = document.getElementById("primH");
-    const dEl = document.getElementById("primD");
-    const wLab = document.getElementById("primWLabel");
-    const hLab = document.getElementById("primHLabel");
-    const dLab = document.getElementById("primDLabel");
+    const wEl = document.getElementById(ids.w);
+    const hEl = document.getElementById(ids.h);
+    const dEl = document.getElementById(ids.d);
+    const wLab = document.getElementById(ids.wLab);
+    const hLab = document.getElementById(ids.hLab);
+    const dLab = document.getElementById(ids.dLab);
     if (wLab) wLab.textContent = specs[0].label;
     if (hLab) hLab.textContent = specs[1].label;
     if (dLab) dLab.textContent = specs[2].label;
@@ -2193,6 +2268,37 @@
     }
   }
 
+  // Primitive popover with synced aria-expanded + dynamic axis locks
+  const primPopover = document.getElementById("primitivePopover");
+  const btnAddPrim = document.getElementById("btnAddPrimitive");
+
+  function setPrimPopoverOpen(open) {
+    primPopover.hidden = !open;
+    btnAddPrim.setAttribute("aria-expanded", String(open));
+  }
+
+  function syncPrimitiveAxisControls(kind) {
+    syncPrimitiveAxisPair(kind, {
+      w: "primW",
+      h: "primH",
+      d: "primD",
+      wLab: "primWLabel",
+      hLab: "primHLabel",
+      dLab: "primDLabel",
+    });
+  }
+
+  function syncEmptyPrimitiveAxisControls(kind) {
+    syncPrimitiveAxisPair(kind, {
+      w: "emptyPrimW",
+      h: "emptyPrimH",
+      d: "emptyPrimD",
+      wLab: "emptyPrimWLabel",
+      hLab: "emptyPrimHLabel",
+      dLab: "emptyPrimDLabel",
+    });
+  }
+
   btnAddPrim.addEventListener("click", () => {
     setPrimPopoverOpen(primPopover.hidden);
   });
@@ -2203,10 +2309,10 @@
     }
   });
 
-  document.querySelectorAll(".prim-chip").forEach((chip) =>
+  document.querySelectorAll(".prim-chip[data-prim]").forEach((chip) =>
     chip.addEventListener("click", () => {
       state.primKind = chip.dataset.prim;
-      document.querySelectorAll(".prim-chip").forEach((c) => {
+      document.querySelectorAll(".prim-chip[data-prim]").forEach((c) => {
         const active = c === chip;
         c.classList.toggle("is-active", active);
         c.setAttribute("aria-pressed", String(active));
@@ -2214,6 +2320,37 @@
       syncPrimitiveAxisControls(state.primKind);
     })
   );
+
+  // Empty-state Custom Primitive Builder controls
+  document.getElementById("emptyPrimW").addEventListener("input", () => {
+    if (state.emptyPrimKind !== "Cube" && state.emptyPrimKind !== "Plane") {
+      syncEmptyPrimitiveAxisControls(state.emptyPrimKind);
+    }
+  });
+
+  document.querySelectorAll("[data-empty-prim]").forEach((chip) =>
+    chip.addEventListener("click", () => {
+      state.emptyPrimKind = chip.dataset.emptyPrim;
+      document.querySelectorAll("[data-empty-prim]").forEach((c) => {
+        const active = c === chip;
+        c.classList.toggle("is-active", active);
+        c.setAttribute("aria-pressed", String(active));
+      });
+      syncEmptyPrimitiveAxisControls(state.emptyPrimKind);
+    })
+  );
+
+  document.getElementById("btnBuildEmptyPrimitive").addEventListener("click", () => {
+    const w = Math.max(0.02, Number(document.getElementById("emptyPrimW").value) || 1);
+    const h = state.emptyPrimKind === "Sphere" ? w : Math.max(0.02, Number(document.getElementById("emptyPrimH").value) || 1);
+    const d =
+      state.emptyPrimKind === "Plane"
+        ? 0
+        : state.emptyPrimKind === "Cube"
+          ? Math.max(0.02, Number(document.getElementById("emptyPrimD").value) || w)
+          : w;
+    spawnPrimitive(state.emptyPrimKind, [w, h, d]);
+  });
 
   // Close primitive popover on click outside
   if (typeof document.addEventListener === "function") {
@@ -2275,6 +2412,7 @@
   );
 
   document.getElementById("btnClearScene").addEventListener("click", () => {
+    if (!state.doc) return;
     guardUnsavedChanges("clearing the workspace", () => {
       state.doc = null;
       state.revision = state.nextRevision++;
@@ -2284,7 +2422,7 @@
       state.selectedObject = null;
       state.selectedFace = null;
       state.selectedVertex = null;
-      setStatus("Workspace cleared — select a parametric template or import an OBJ prop.");
+      setStatus("Workspace cleared — select a parametric template or import an OBJ prop.", "ok", "mesh");
       syncAllUI();
     });
   });
@@ -2335,11 +2473,12 @@
     rows[nextIdx]?.focus();
   });
 
-  // Inspector actions
+  // Inspector actions (strictly guarded against null state.doc!)
   document.getElementById("btnApplyVertex").addEventListener("click", () => {
-    if (state.selectedVertex === null) return setStatus("Select a vertex first.", "warn");
+    if (!state.doc) return;
+    if (state.selectedVertex === null) return setStatus("Select a vertex first.", "warn", "mesh");
     const pos = ["vtxX", "vtxY", "vtxZ"].map((id) => Number(document.getElementById(id).value));
-    if (pos.some((n) => !Number.isFinite(n))) return setStatus("Coordinates must be finite numbers.", "err");
+    if (pos.some((n) => !Number.isFinite(n))) return setStatus("Coordinates must be finite numbers.", "err", "mesh");
     pushTransaction((doc) => {
       for (const obj of doc.objects) {
         const v = obj.vertices.find((x) => x.id === state.selectedVertex);
@@ -2354,7 +2493,8 @@
   });
 
   document.getElementById("btnApplyFace").addEventListener("click", () => {
-    if (state.selectedFace === null) return setStatus("Select a triangle face first.", "warn");
+    if (!state.doc) return;
+    if (state.selectedFace === null) return setStatus("Select a triangle face first.", "warn", "mesh");
     const inset = Number(document.getElementById("faceInset").value);
     const raise = Number(document.getElementById("faceRaise").value);
     pushTransaction(
@@ -2364,16 +2504,19 @@
   });
 
   document.getElementById("btnSnapFloor").addEventListener("click", () => {
+    if (!state.doc) return;
     pushTransaction((doc) => snapObjectFloor(doc, state.selectedObject), "Aligned prop base to ground floor (Y = 0.000 m).");
   });
 
   document.getElementById("btnCenterOrigin").addEventListener("click", () => {
+    if (!state.doc) return;
     pushTransaction((doc) => centerObjectOrigin(doc, state.selectedObject), "Centered prop bounds on world origin (0, 0, 0).");
     frameCameraToDoc();
     renderViewport();
   });
 
   document.getElementById("btnMoveObj").addEventListener("click", () => {
+    if (!state.doc) return;
     const d = ["moveX", "moveY", "moveZ"].map((id) => Number(document.getElementById(id).value) || 0);
     pushTransaction((doc) => {
       const obj = doc.objects.find((o) => o.id === state.selectedObject) || doc.objects[0];
@@ -2384,8 +2527,9 @@
   });
 
   document.getElementById("btnScaleObj").addEventListener("click", () => {
+    if (!state.doc) return;
     const s = Number(document.getElementById("scaleFactor").value);
-    if (!(s > 0 && Number.isFinite(s))) return setStatus("Scale must be positive.", "err");
+    if (!(s > 0 && Number.isFinite(s))) return setStatus("Scale must be positive.", "err", "mesh");
     pushTransaction((doc) => {
       const obj = doc.objects.find((o) => o.id === state.selectedObject) || doc.objects[0];
       const b = computeBounds({ objects: [obj] });
@@ -2404,6 +2548,7 @@
 
   document.querySelectorAll("[data-preset]").forEach((chip) =>
     chip.addEventListener("click", () => {
+      if (!state.doc) return;
       const p = PBR_PRESETS[chip.dataset.preset];
       if (!p) return;
       document.querySelectorAll("[data-preset]").forEach((c) => c.classList.toggle("is-active", c === chip));
@@ -2431,9 +2576,11 @@
   });
 
   function applyMaterialFromInputs(name = "Custom PBR") {
+    if (!state.doc) return;
     const color = hexToRgb01(document.getElementById("matColorPicker").value);
     const metallic = Number(document.getElementById("matMetallic").value);
     const roughness = Number(document.getElementById("matRoughness").value);
+    const targetName = state.doc.objects.find((o) => o.id === state.selectedObject)?.name || "object";
     pushTransaction((doc) => {
       const targetObj = doc.objects.find((o) => o.id === state.selectedObject) || doc.objects[0];
       const existingMatId = targetObj.triangles[0]?.material;
@@ -2448,7 +2595,7 @@
         mat.roughness = roughness;
       }
       for (const t of targetObj.triangles) t.material = mat.id;
-    }, `Applied ${name} PBR surface to ${state.doc.objects.find((o) => o.id === state.selectedObject)?.name || "object"} (M ${metallic.toFixed(2)}, R ${roughness.toFixed(2)}).`);
+    }, `Applied ${name} PBR surface to ${targetName} (M ${metallic.toFixed(2)}, R ${roughness.toFixed(2)}).`);
   }
 
   document.getElementById("btnApplyMaterial").addEventListener("click", () => applyMaterialFromInputs());
@@ -2571,19 +2718,151 @@
     }
   });
 
-  // --- OBJ Batch Utility Workspace (Real OBJ upload + full polygon validator + real SHA-256) ---
+  // --- OBJ Batch Utility Workspace (Live 3D Transformed Preview + Structured Audit + Real SHA-256) ---
   let batchObjContent = "";
   let batchSourceName = "";
   let batchReport = null;
+  let batchSourceDoc = null;
+  const objCanvas = document.getElementById("objViewportCanvas");
 
-  function updateBatchPreviewBounds() {
-    const box = document.getElementById("batchPreviewBounds");
+  function getTransformedBatchDoc() {
+    if (!batchSourceDoc) return null;
+    const tx = Number(document.getElementById("batchTx").value) || 0;
+    const ty = Number(document.getElementById("batchTy").value) || 0;
+    const tz = Number(document.getElementById("batchTz").value) || 0;
+    const sc = Math.max(0.001, Number(document.getElementById("batchScale").value) || 1);
+    const copy = cloneDoc(batchSourceDoc);
+    for (const obj of copy.objects) {
+      for (const v of obj.vertices) {
+        v.position = [
+          round6(v.position[0] * sc + tx),
+          round6(v.position[1] * sc + ty),
+          round6(v.position[2] * sc + tz),
+        ];
+      }
+    }
+    return copy;
+  }
+
+  function renderObjPreviewViewport(reframe = false) {
+    const stage = document.getElementById("objViewportStage");
+    const emptyOv = document.getElementById("objEmptyOverlay");
+    const hudRow = document.getElementById("objHudRow");
+    const doc = getTransformedBatchDoc();
+    if (emptyOv) emptyOv.hidden = Boolean(doc);
+    if (hudRow) hudRow.hidden = !doc;
+
+    if (doc && reframe) {
+      frameCameraToBounds(state.objCamera, computeBounds(doc));
+    }
+
+    const out = renderSceneToCanvas(objCanvas, stage, doc, state.objCamera, {
+      interactive: false,
+      hudRowId: "objHudRow",
+    });
+    state.objGizmoArms = out.gizmoArms;
+
+    if (doc) {
+      const vTotal = doc.objects.reduce((s, o) => s + o.vertices.length, 0);
+      const tTotal = doc.objects.reduce((s, o) => s + o.triangles.length, 0);
+      const b = computeBounds(doc);
+      const hl = document.getElementById("objHudLeft");
+      const hr = document.getElementById("objHudRight");
+      if (hl) {
+        hl.textContent = `OBJ Preview · ${vTotal} vtx · ${tTotal} tris · Yaw ${Math.round(state.objCamera.yaw)}° Pitch ${Math.round(state.objCamera.pitch)}°`;
+      }
+      if (hr && b) {
+        const sp = [0, 1, 2].map((k) => b.max[k] - b.min[k]);
+        hr.textContent = `${sp[0].toFixed(2)} × ${sp[1].toFixed(2)} × ${sp[2].toFixed(2)} units`;
+      }
+    }
+  }
+
+  // Orbit / Pan / Zoom on live OBJ Batch Utility 3D Preview Canvas
+  let objDrag = null;
+  if (objCanvas) {
+    objCanvas.addEventListener("pointerdown", (e) => {
+      objCanvas.setPointerCapture(e.pointerId);
+      objDrag = { x: e.clientX, y: e.clientY, moved: false, button: e.button, shift: e.shiftKey };
+    });
+    objCanvas.addEventListener("pointermove", (e) => {
+      if (!objDrag) return;
+      const dx = e.clientX - objDrag.x;
+      const dy = e.clientY - objDrag.y;
+      if (Math.hypot(dx, dy) > 3) objDrag.moved = true;
+      objDrag.x = e.clientX;
+      objDrag.y = e.clientY;
+      if (objDrag.button === 2 || objDrag.shift) {
+        const basis = cameraBasis(state.objCamera);
+        const scale =
+          (2 * state.objCamera.distance * Math.tan(((state.objCamera.fov * Math.PI) / 180) * 0.5)) /
+          Math.max(80, objCanvas.clientHeight);
+        for (let k = 0; k < 3; k++) {
+          state.objCamera.target[k] -= basis.right[k] * dx * scale;
+          state.objCamera.target[k] += basis.up[k] * dy * scale;
+        }
+      } else {
+        state.objCamera.yaw = (state.objCamera.yaw - dx * 0.42 + 360) % 360;
+        state.objCamera.pitch = Math.max(-89, Math.min(89, state.objCamera.pitch + dy * 0.36));
+      }
+      renderObjPreviewViewport(false);
+    });
+    objCanvas.addEventListener("pointerup", (e) => {
+      if (!objDrag) return;
+      const wasClick = !objDrag.moved && objDrag.button === 0;
+      objDrag = null;
+      if (!wasClick) return;
+      const rect = objCanvas.getBoundingClientRect();
+      const lx = e.clientX - rect.left;
+      const ly = e.clientY - rect.top;
+      for (const arm of state.objGizmoArms) {
+        if (Math.hypot(lx - arm.x, ly - arm.y) <= 11) {
+          if (arm.preset === "front") { state.objCamera.yaw = 0; state.objCamera.pitch = 0; state.objCamera.projection = "orthographic"; }
+          else if (arm.preset === "right") { state.objCamera.yaw = 90; state.objCamera.pitch = 0; state.objCamera.projection = "orthographic"; }
+          else if (arm.preset === "top") { state.objCamera.yaw = 0; state.objCamera.pitch = 89; state.objCamera.projection = "orthographic"; }
+          renderObjPreviewViewport(false);
+          return;
+        }
+      }
+    });
+    objCanvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    objCanvas.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        const factor = Math.max(0.8, Math.min(1.25, 1 + e.deltaY * 0.0011));
+        state.objCamera.distance = Math.max(0.2, Math.min(200000, state.objCamera.distance * factor));
+        renderObjPreviewViewport(false);
+      },
+      { passive: false }
+    );
+  }
+
+  function syncBatchActionHierarchy() {
+    const hasValid = Boolean(batchReport);
+    const btnOpen = document.getElementById("btnBatchOpenObj");
     const btnExport = document.getElementById("btnBatchExport");
     const btnRep = document.getElementById("btnBatchReportDownload");
+    const btnCopy = document.getElementById("btnCopySha256");
+    if (btnExport) {
+      btnExport.disabled = !hasValid;
+      btnExport.classList.toggle("btn-primary", hasValid);
+      btnExport.classList.toggle("btn-action", !hasValid);
+    }
+    if (btnOpen) {
+      btnOpen.classList.toggle("btn-action", true);
+      btnOpen.classList.remove("btn-primary");
+    }
+    if (btnRep) btnRep.disabled = !hasValid;
+    if (btnCopy) btnCopy.disabled = !hasValid;
+  }
+
+  function updateBatchPreviewBounds(reframe = false) {
+    const box = document.getElementById("batchPreviewBounds");
+    syncBatchActionHierarchy();
     if (!batchReport) {
       box.textContent = "Transformed bounds will appear once a valid source OBJ is loaded.";
-      btnExport.disabled = true;
-      btnRep.disabled = true;
+      renderObjPreviewViewport(false);
       return;
     }
     const tx = Number(document.getElementById("batchTx").value) || 0;
@@ -2601,19 +2880,20 @@
       batchReport.bounds_max[2] * sc + tz,
     ];
     box.textContent = `Output bounds: X [${tMin[0].toFixed(3)}..${tMax[0].toFixed(3)}]  Y [${tMin[1].toFixed(3)}..${tMax[1].toFixed(3)}]  Z [${tMin[2].toFixed(3)}..${tMax[2].toFixed(3)}]`;
-    btnExport.disabled = false;
-    btnRep.disabled = false;
+    renderObjPreviewViewport(reframe);
   }
 
   async function runBatchInspection(objText, sourceLabel) {
     const reportOut = document.getElementById("batchReportOutput");
     const statusPill = document.getElementById("batchAuditStatus");
     const nameEl = document.getElementById("batchSourceName");
+    const warnEl = document.getElementById("batchWarningsList");
     try {
       const inspected = inspectObjText(objText);
       const digest = await computeSha256Hex(objText);
       batchObjContent = objText;
       batchSourceName = sourceLabel;
+      batchSourceDoc = parseObjToDoc(objText, 1.0, sourceLabel);
       batchReport = {
         schema_version: 1,
         source_name: sourceLabel,
@@ -2622,22 +2902,68 @@
       };
       nameEl.textContent = sourceLabel;
       statusPill.textContent = inspected.warnings.length ? `${inspected.warnings.length} warning(s)` : "Valid";
+      document.getElementById("batchMetricVerts").textContent = `${inspected.vertices} vertices`;
+      document.getElementById("batchMetricFaces").textContent = `${inspected.faces} faces`;
+      document.getElementById("batchMetricTris").textContent = `${inspected.triangles_after_fan} tris`;
+      document.getElementById("batchMetricUvs").textContent = `${inspected.texture_coordinates} UVs`;
+      document.getElementById("batchMetricNormals").textContent = `${inspected.normals} normals`;
+      document.getElementById("batchShaValue").textContent = digest;
+      document.getElementById("batchBoundsStrip").textContent =
+        `Source bounds: X [${inspected.bounds_min[0].toFixed(3)}..${inspected.bounds_max[0].toFixed(3)}]  Y [${inspected.bounds_min[1].toFixed(3)}..${inspected.bounds_max[1].toFixed(3)}]  Z [${inspected.bounds_min[2].toFixed(3)}..${inspected.bounds_max[2].toFixed(3)}]`;
+      if (warnEl) {
+        warnEl.hidden = inspected.warnings.length === 0;
+        warnEl.textContent = inspected.warnings.join(" · ");
+      }
       reportOut.textContent = JSON.stringify(batchReport, null, 2);
-      updateBatchPreviewBounds();
-      setStatus(`Validated ${sourceLabel} (${inspected.vertices} vertices, ${inspected.triangles_after_fan} tris, SHA-256 ${digest.slice(0, 12)}…).`);
+      updateBatchPreviewBounds(true);
+      setStatus(
+        `Validated ${sourceLabel} (${inspected.vertices} vertices, ${inspected.triangles_after_fan} tris, SHA-256 ${digest.slice(0, 12)}…).`,
+        "ok",
+        "obj"
+      );
     } catch (err) {
       batchObjContent = "";
       batchReport = null;
+      batchSourceDoc = null;
       nameEl.textContent = `${sourceLabel} (rejected)`;
       statusPill.textContent = "Rejected";
+      document.getElementById("batchMetricVerts").textContent = "0 vertices";
+      document.getElementById("batchMetricFaces").textContent = "0 faces";
+      document.getElementById("batchMetricTris").textContent = "0 tris";
+      document.getElementById("batchMetricUvs").textContent = "0 UVs";
+      document.getElementById("batchMetricNormals").textContent = "0 normals";
+      document.getElementById("batchShaValue").textContent = "—";
+      document.getElementById("batchBoundsStrip").textContent = "Source bounds: —";
+      if (warnEl) {
+        warnEl.hidden = false;
+        warnEl.textContent = err.message || String(err);
+      }
       reportOut.textContent = `Validation failed for ${sourceLabel}:\n${err.message || String(err)}`;
-      updateBatchPreviewBounds();
-      setStatus(`OBJ validation rejected: ${err.message}`, "err");
+      updateBatchPreviewBounds(false);
+      setStatus(`OBJ validation rejected: ${err.message}`, "err", "obj");
     }
   }
 
   document.getElementById("btnBatchOpenObj").addEventListener("click", () => {
     document.getElementById("batchObjFileInput").click();
+  });
+  document.getElementById("btnObjEmptyOpen").addEventListener("click", () => {
+    document.getElementById("batchObjFileInput").click();
+  });
+  document.getElementById("btnObjEmptyCube").addEventListener("click", () => {
+    document.getElementById("btnBatchGenCube").click();
+  });
+
+  document.getElementById("btnCopySha256").addEventListener("click", async () => {
+    if (!batchReport) return;
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(batchReport.source_sha256);
+      }
+      setStatus(`Copied SHA-256 fingerprint (${batchReport.source_sha256.slice(0, 16)}…).`, "ok", "obj");
+    } catch (_) {
+      setStatus("Select and copy the SHA-256 digest directly from the audit bar.", "warn", "obj");
+    }
   });
 
   document.getElementById("batchObjFileInput").addEventListener("change", async (e) => {
@@ -2674,12 +3000,12 @@
   });
 
   for (const id of ["batchTx", "batchTy", "batchTz", "batchScale"]) {
-    document.getElementById(id).addEventListener("input", updateBatchPreviewBounds);
+    document.getElementById(id).addEventListener("input", () => updateBatchPreviewBounds(true));
   }
 
   document.getElementById("btnBatchExport").addEventListener("click", () => {
     if (!batchObjContent || !batchReport) {
-      setStatus("Open or generate a valid source OBJ first.", "warn");
+      setStatus("Open or generate a valid source OBJ first.", "warn", "obj");
       return;
     }
     const tx = Number(document.getElementById("batchTx").value) || 0;
@@ -2698,14 +3024,14 @@
       .join("\n");
     const base = (batchSourceName || "prop.obj").replace(/\.obj$/i, "");
     downloadBlob(`${base}-transformed.obj`, out, "text/plain");
-    setStatus(`Downloaded transformed OBJ (${base}-transformed.obj).`);
+    setStatus(`Downloaded transformed OBJ (${base}-transformed.obj).`, "ok", "obj");
   });
 
   document.getElementById("btnBatchReportDownload").addEventListener("click", () => {
     if (!batchReport) return;
     const base = (batchSourceName || "prop.obj").replace(/\.obj$/i, "");
     downloadBlob(`${base}.modelstrike.json`, JSON.stringify(batchReport, null, 2), "application/json");
-    setStatus(`Downloaded geometry audit report (${base}.modelstrike.json).`);
+    setStatus(`Downloaded geometry audit report (${base}.modelstrike.json).`, "ok", "obj");
   });
 
   // Resizable panel splitters (Pointer + Full Keyboard Arrow/Home/End Support!)
@@ -2776,7 +3102,34 @@
 
   window.addEventListener("keydown", (e) => {
     if (e.target && typeof e.target.matches === "function" && e.target.matches("input, select, textarea")) return;
+    // Always-global controls (Shortcuts & Escape)
+    if (e.key === "?" || e.key === "F1") {
+      e.preventDefault();
+      if (isDialogOpen(shortcutsModal)) closeDialog(shortcutsModal);
+      else openDialog(shortcutsModal);
+      return;
+    }
+    if (e.key === "Escape") {
+      setPrimPopoverOpen(false);
+      return;
+    }
+
+    const isMeshActive = !document.getElementById("meshWorkspace").hidden;
     const mod = e.ctrlKey || e.metaKey;
+
+    if (!isMeshActive) {
+      // OBJ Batch Utility camera-only shortcuts (never mutate hidden Mesh Studio document!)
+      if (!mod && batchSourceDoc) {
+        if (e.key.toLowerCase() === "f") renderObjPreviewViewport(true);
+        else if (e.key === "1") { state.objCamera.yaw = 0; state.objCamera.pitch = 0; state.objCamera.projection = "orthographic"; renderObjPreviewViewport(false); }
+        else if (e.key === "3") { state.objCamera.yaw = 90; state.objCamera.pitch = 0; state.objCamera.projection = "orthographic"; renderObjPreviewViewport(false); }
+        else if (e.key === "7") { state.objCamera.yaw = 0; state.objCamera.pitch = 89; state.objCamera.projection = "orthographic"; renderObjPreviewViewport(false); }
+        else if (e.key === "0") { state.objCamera.yaw = 38; state.objCamera.pitch = 24; state.objCamera.projection = "perspective"; renderObjPreviewViewport(false); }
+        else if (e.key === "5") { state.objCamera.projection = state.objCamera.projection === "perspective" ? "orthographic" : "perspective"; renderObjPreviewViewport(false); }
+      }
+      return;
+    }
+
     if (mod && e.key.toLowerCase() === "z" && !e.shiftKey) {
       e.preventDefault();
       doUndo();
@@ -2786,38 +3139,37 @@
     } else if (mod && e.key.toLowerCase() === "s") {
       e.preventDefault();
       saveCurrentDocumentJson();
-    } else if (!mod && e.key.toLowerCase() === "v") {
+    } else if (!mod && state.doc && e.key.toLowerCase() === "v") {
       document.getElementById("modeVertices").click();
-    } else if (!mod && e.key.toLowerCase() === "t") {
+    } else if (!mod && state.doc && e.key.toLowerCase() === "t") {
       document.getElementById("modeFaces").click();
-    } else if (!mod && e.key.toLowerCase() === "f") {
+    } else if (!mod && state.doc && e.key.toLowerCase() === "f") {
       frameCameraToDoc();
       scheduleViewportRender();
-    } else if (!mod && e.key.toLowerCase() === "g") {
+    } else if (!mod && state.doc && e.key.toLowerCase() === "g") {
       document.getElementById("btnToggleGrid").click();
-    } else if (!mod && e.key.toLowerCase() === "z") {
+    } else if (!mod && state.doc && e.key.toLowerCase() === "z") {
       const order = ["litWire", "lit", "clay", "wire"];
       const next = order[(order.indexOf(state.camera.shading) + 1) % order.length];
       document.querySelector(`[data-shade="${next}"]`)?.click();
-    } else if (e.key === "1") applyCameraPreset("front");
-    else if (e.key === "3") applyCameraPreset("right");
-    else if (e.key === "7") applyCameraPreset("top");
-    else if (e.key === "0") applyCameraPreset("threeQuarter");
-    else if (e.key === "5") document.getElementById("btnToggleProj").click();
-    else if (e.key === "?" || e.key === "F1") {
-      e.preventDefault();
-      if (isDialogOpen(shortcutsModal)) closeDialog(shortcutsModal);
-      else openDialog(shortcutsModal);
-    } else if (e.key === "Escape") {
-      setPrimPopoverOpen(false);
-    }
+    } else if (!mod && state.doc && e.key === "1") applyCameraPreset("front");
+    else if (!mod && state.doc && e.key === "3") applyCameraPreset("right");
+    else if (!mod && state.doc && e.key === "7") applyCameraPreset("top");
+    else if (!mod && state.doc && e.key === "0") applyCameraPreset("threeQuarter");
+    else if (!mod && state.doc && e.key === "5") document.getElementById("btnToggleProj").click();
   });
 
-  window.addEventListener("resize", renderViewport);
+  window.addEventListener("resize", () => {
+    if (state.activeWorkspace === "mesh") renderViewport();
+    else renderObjPreviewViewport(false);
+  });
   syncPrimitiveAxisControls(state.primKind);
+  syncEmptyPrimitiveAxisControls(state.emptyPrimKind);
   frameCameraToDoc();
   setStatus(
-    `Ready — Tactical crate assembly loaded (${state.doc.objects.length} objects, ${state.doc.objects.reduce((s, o) => s + o.triangles.length, 0)} triangles, resting on Y = 0.000 m floor).`
+    `Ready — Tactical crate assembly loaded (${state.doc.objects.length} objects, ${state.doc.objects.reduce((s, o) => s + o.triangles.length, 0)} triangles, resting on Y = 0.000 m floor).`,
+    "ok",
+    "mesh"
   );
   syncAllUI();
 })();

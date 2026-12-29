@@ -28,12 +28,36 @@ impl ElementMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewportMode {
+    Interactive(ElementMode),
+    ReadOnlyObjPreview,
+}
+
+impl ViewportMode {
+    fn hud_label(self) -> &'static str {
+        match self {
+            Self::Interactive(mode) => mode.label(),
+            Self::ReadOnlyObjPreview => "OBJ Preview",
+        }
+    }
+
+    fn interactive_mode(self) -> Option<ElementMode> {
+        match self {
+            Self::Interactive(mode) => Some(mode),
+            Self::ReadOnlyObjPreview => None,
+        }
+    }
+}
+
 pub enum ViewportEvent {
     PickVertex(u64),
     PickFace(u64),
     CreateQuickPrimitive(PrimitiveKind, [f64; 3]),
     OpenFileDialog,
     ImportFileDialog,
+    OpenObjDialog,
+    OpenTransformProjectDialog,
 }
 
 struct DrawTri {
@@ -129,7 +153,7 @@ pub fn show_studio_viewport(
     ui: &mut egui::Ui,
     camera: &mut OrbitCamera,
     document: Option<&Document>,
-    mode: ElementMode,
+    mode: ViewportMode,
     selected_vertex: Option<u64>,
     selected_face: Option<u64>,
 ) -> Option<ViewportEvent> {
@@ -350,8 +374,12 @@ pub fn show_studio_viewport(
             }
         }
 
-        // Vertex handles & picking
-        if mode == ElementMode::Vertex || selected_vertex.is_some() {
+        let interactive_mode = mode.interactive_mode();
+
+        // Vertex handles & picking (interactive Mesh Studio only)
+        if interactive_mode == Some(ElementMode::Vertex)
+            || (interactive_mode.is_some() && selected_vertex.is_some())
+        {
             let mut nearest_dist_sq = 18.0_f32 * 18.0_f32;
             let mut picked_v = None;
 
@@ -373,11 +401,11 @@ pub fn show_studio_viewport(
                             4.8,
                             egui::Stroke::new(1.2_f32, theme::TEXT_PRIMARY),
                         );
-                    } else if mode == ElementMode::Vertex {
+                    } else if interactive_mode == Some(ElementMode::Vertex) {
                         painter.circle_filled(screen_pt, 2.6, theme::VP_VERTEX_IDLE);
                     }
 
-                    if mode == ElementMode::Vertex {
+                    if interactive_mode == Some(ElementMode::Vertex) {
                         if let Some(mouse) = click_pos {
                             let d2 = screen_pt.distance_sq(mouse);
                             if d2 < nearest_dist_sq {
@@ -393,8 +421,8 @@ pub fn show_studio_viewport(
             }
         }
 
-        // Front-to-back face picking
-        if mode == ElementMode::Face && event.is_none() {
+        // Front-to-back face picking (interactive Mesh Studio only)
+        if interactive_mode == Some(ElementMode::Face) && event.is_none() {
             if let Some(mouse) = click_pos {
                 let local_pt = [mouse.x - rect.left(), mouse.y - rect.top()];
                 if let Some(hit) = draw_list
@@ -422,7 +450,10 @@ pub fn show_studio_viewport(
         {
             camera.apply_preset(preset);
         }
-        event = draw_empty_state_overlay(ui, rect);
+        event = match mode {
+            ViewportMode::Interactive(_) => draw_empty_state_overlay(ui, rect),
+            ViewportMode::ReadOnlyObjPreview => draw_obj_empty_state_overlay(ui, rect),
+        };
     }
 
     event
@@ -659,24 +690,29 @@ fn draw_viewport_hud(
     rect: egui::Rect,
     camera: &mut OrbitCamera,
     document: &Document,
-    mode: ElementMode,
+    mode: ViewportMode,
 ) {
-    // Top-left floating viewport toolbar — strictly bounded 108px clear of the top-right XYZ gizmo
+    // Top-left floating viewport toolbar — fits on 1 crisp row at 1280px and 2 tidy rows at 980px
+    // with zero dangling trailing separators and strictly 108px clear of the top-right XYZ gizmo.
     let max_toolbar_w = (rect.width() - 108.0).max(160.0);
+    let single_row = max_toolbar_w >= 540.0;
     let toolbar_rect = egui::Rect::from_min_size(
         rect.left_top() + egui::vec2(10.0, 10.0),
-        egui::vec2(max_toolbar_w, 78.0),
+        egui::vec2(max_toolbar_w, 96.0),
     );
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(toolbar_rect), |ui| {
         egui::Frame::none()
             .fill(theme::VP_HUD_BG)
             .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
             .rounding(egui::Rounding::same(7.0))
-            .inner_margin(egui::Margin::symmetric(8.0, 4.5))
+            .inner_margin(egui::Margin::symmetric(7.0, 4.0))
             .show(ui, |ui| {
-                ui.set_max_width((max_toolbar_w - 18.0).max(140.0));
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+                ui.set_max_width((max_toolbar_w - 16.0).max(140.0));
+                ui.spacing_mut().button_padding = egui::vec2(5.5, 3.0);
+                ui.spacing_mut().item_spacing = egui::vec2(3.0, 4.0);
+                ui.spacing_mut().interact_size = egui::vec2(24.0, 22.0);
+
+                let draw_cam_group = |ui: &mut egui::Ui, camera: &mut OrbitCamera| {
                     for preset in [
                         CameraPreset::StudioThreeQuarter,
                         CameraPreset::Front,
@@ -691,7 +727,7 @@ fn draw_viewport_hud(
                             CameraPreset::Isometric => "Iso",
                         };
                         let active = camera.active_preset == Some(preset);
-                        let label = egui::RichText::new(short).size(11.5).color(if active {
+                        let label = egui::RichText::new(short).size(11.0).color(if active {
                             theme::TEXT_PRIMARY
                         } else {
                             theme::TEXT_SECONDARY
@@ -704,9 +740,8 @@ fn draw_viewport_hud(
                             camera.apply_preset(preset);
                         }
                     }
-                    ui.separator();
                     let proj_btn = egui::RichText::new(camera.projection.label())
-                        .size(11.5)
+                        .size(11.0)
                         .color(theme::TEXT_PRIMARY);
                     if ui
                         .selectable_label(
@@ -718,31 +753,74 @@ fn draw_viewport_hud(
                     {
                         camera.projection = camera.projection.toggle();
                     }
-                    ui.separator();
+                };
+
+                let draw_shade_group = |ui: &mut egui::Ui, camera: &mut OrbitCamera| {
                     for shade in ShadingMode::ALL {
+                        let short = match shade {
+                            ShadingMode::StudioLitWire => "Lit+Wire",
+                            ShadingMode::StudioLit => "Lit",
+                            ShadingMode::ClayStudio => "Clay",
+                            ShadingMode::Wireframe => "Wire",
+                        };
                         let active = camera.shading == shade;
-                        let text = egui::RichText::new(shade.label()).size(11.5).color(if active {
+                        let text = egui::RichText::new(short).size(11.0).color(if active {
                             theme::TEXT_PRIMARY
                         } else {
                             theme::TEXT_SECONDARY
                         });
-                        if ui.selectable_label(active, text).clicked() {
+                        if ui
+                            .selectable_label(active, text)
+                            .on_hover_text(shade.label())
+                            .clicked()
+                        {
                             camera.shading = shade;
                         }
                     }
-                    ui.separator();
-                    ui.toggle_value(&mut camera.show_grid, "Grid");
-                    ui.toggle_value(&mut camera.show_bounds, "Bounds");
-                    if ui
-                        .button(egui::RichText::new("Frame (F)").size(11.5))
-                        .on_hover_text("Center and frame active mesh bounds (F)")
-                        .clicked()
-                    {
-                        if let Some((min, max)) = document.bounds() {
-                            camera.frame_bounds(min, max);
+                };
+
+                let draw_overlay_group =
+                    |ui: &mut egui::Ui, camera: &mut OrbitCamera, document: &Document| {
+                        ui.toggle_value(
+                            &mut camera.show_grid,
+                            egui::RichText::new("Grid").size(11.0),
+                        );
+                        ui.toggle_value(
+                            &mut camera.show_bounds,
+                            egui::RichText::new("Bounds").size(11.0),
+                        );
+                        if ui
+                            .button(egui::RichText::new("Frame").size(11.0))
+                            .on_hover_text("Center and frame active mesh bounds (F)")
+                            .clicked()
+                        {
+                            if let Some((min, max)) = document.bounds() {
+                                camera.frame_bounds(min, max);
+                            }
                         }
-                    }
-                });
+                    };
+
+                if single_row {
+                    ui.horizontal(|ui| {
+                        draw_cam_group(ui, camera);
+                        ui.separator();
+                        draw_shade_group(ui, camera);
+                        ui.separator();
+                        draw_overlay_group(ui, camera, document);
+                    });
+                } else {
+                    // Clean 2-row compact layout for narrow viewports (e.g. 980x640) — zero trailing pipes!
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            draw_cam_group(ui, camera);
+                        });
+                        ui.horizontal(|ui| {
+                            draw_shade_group(ui, camera);
+                            ui.add_space(4.0);
+                            draw_overlay_group(ui, camera, document);
+                        });
+                    });
+                }
             });
     });
 
@@ -752,14 +830,13 @@ fn draw_viewport_hud(
     let tri_total = document.triangle_count();
     let bounds = document.bounds();
 
-    // Signature Move: Live Calibrated Metric / Source 2 Hammer-Unit Precision Scale Datum Bar
     draw_hammer_scale_datum_bar(&painter, rect, camera, bounds);
 
     let compact = rect.width() < 620.0;
     let left_info = if compact {
         format!(
             "{} · {}v · {}t · {:.0}°/{:.0}°",
-            mode.label(),
+            mode.hud_label(),
             vertex_total,
             tri_total,
             camera.yaw_deg,
@@ -768,7 +845,7 @@ fn draw_viewport_hud(
     } else {
         format!(
             "{}  ·  {} obj  ·  {} vtx  ·  {} tris  ·  Yaw {:.0}° Pitch {:.0}°",
-            mode.label(),
+            mode.hud_label(),
             document.objects.len(),
             vertex_total,
             tri_total,
@@ -1024,6 +1101,64 @@ fn draw_empty_state_overlay(ui: &mut egui::Ui, rect: egui::Rect) -> Option<Viewp
                     ui.label(
                         egui::RichText::new(
                             "Drag-and-drop .mstrike / .obj / .glb  ·  Left-Drag Orbit  ·  Right/Shift-Drag Pan  ·  F Frame",
+                        )
+                        .monospace()
+                        .size(11.0)
+                        .color(theme::TEXT_MUTED),
+                    );
+                });
+            });
+    });
+
+    action
+}
+
+fn draw_obj_empty_state_overlay(ui: &mut egui::Ui, rect: egui::Rect) -> Option<ViewportEvent> {
+    let mut action = None;
+    let card_size = egui::vec2(450.0_f32.min(rect.width() - 28.0), 186.0);
+    let card_rect = egui::Rect::from_center_size(rect.center(), card_size);
+
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(card_rect), |ui| {
+        egui::Frame::none()
+            .fill(theme::VP_EMPTY_CARD_BG)
+            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_STRONG))
+            .rounding(egui::Rounding::same(10.0))
+            .inner_margin(egui::Margin::same(22.0))
+            .shadow(egui::epaint::Shadow {
+                offset: egui::vec2(0.0, 14.0),
+                blur: 36.0,
+                spread: 0.0,
+                color: egui::Color32::from_rgba_unmultiplied(4, 7, 14, 185),
+            })
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new("Open a Wavefront OBJ or generate a reference cube")
+                            .strong()
+                            .size(15.5)
+                            .color(theme::TEXT_PRIMARY),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "Inspect planar convex polygons, compute SHA-256 source fingerprints, and preview live translation/scale before exporting.",
+                        )
+                        .size(12.0)
+                        .color(theme::TEXT_SECONDARY),
+                    );
+                    ui.add_space(14.0);
+                    ui.horizontal(|ui| {
+                        if theme::primary_button(ui, "Open Source OBJ…", true).clicked() {
+                            action = Some(ViewportEvent::OpenObjDialog);
+                        }
+                        if ui.button("Open Transform Project…").clicked() {
+                            action = Some(ViewportEvent::OpenTransformProjectDialog);
+                        }
+                    });
+                    ui.add_space(10.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "Drop .obj or .json transform project here  ·  Source file bytes remain untouched",
                         )
                         .monospace()
                         .size(11.0)

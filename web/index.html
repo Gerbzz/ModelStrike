@@ -34,7 +34,7 @@
           <span id="docTitle">tactical-crate.mstrike.json</span>
           <span class="status-tag is-saved" id="inspectorStateTag">Saved</span>
         </div>
-        <div class="history-cluster">
+        <div class="history-cluster" id="historyCluster">
           <button type="button" class="icon-btn" id="btnHeaderUndo" title="Undo (Ctrl+Z)" aria-label="Undo">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4 2.5 7.5 6 11M3 7.5h6.5a3.5 3.5 0 1 1 0 7H8"/></svg>
           </button>
@@ -174,7 +174,7 @@
       <section class="viewport-stage" id="viewportStage" aria-label="3D Studio Viewport">
         <canvas id="viewportCanvas" tabindex="0" role="application" aria-label="Interactive 3D prop viewport. Drag to orbit, Shift-drag to pan, scroll to zoom, or use Arrow keys when focused."></canvas>
 
-        <!-- Top-Left Floating Viewport Controls (wraps cleanly clear of top-right XYZ gizmo) -->
+        <!-- Top-Left Floating Viewport Controls (hidden automatically on empty scene!) -->
         <div class="vp-toolbar" id="vpToolbar" role="toolbar" aria-label="3D Camera and Shading Controls">
           <div class="vp-group">
             <button type="button" class="vp-btn is-active" data-cam="threeQuarter" aria-pressed="true" title="Studio 3/4 view (0)">3/4</button>
@@ -197,7 +197,7 @@
           <button type="button" class="vp-btn" id="btnFrameBounds" title="Frame active mesh bounds (F)">Frame <kbd>F</kbd></button>
         </div>
 
-        <!-- Empty State Overlay (zero banned kicker pill!) -->
+        <!-- Empty State Overlay -->
         <div class="empty-overlay" id="emptyOverlay" hidden>
           <div class="empty-card">
             <h3>Start a 3D prop mesh or import geometry</h3>
@@ -233,193 +233,279 @@
         </div>
 
         <div class="inspector-scroll">
-          <!-- Card 1: Active Element Sculpt -->
-          <section class="studio-card" id="cardSculpt">
-            <div class="card-title">Topology &amp; Element Sculpt</div>
-
-            <!-- Vertex Controls -->
-            <div id="vertexControls" hidden>
-              <div class="axis-grid">
-                <div class="axis-field">
-                  <label class="axis-badge axis-x" for="vtxX">X</label>
-                  <input type="number" id="vtxX" step="0.01">
-                  <span class="unit-tag">m</span>
-                </div>
-                <div class="axis-field">
-                  <label class="axis-badge axis-y" for="vtxY">Y</label>
-                  <input type="number" id="vtxY" step="0.01">
-                  <span class="unit-tag">m</span>
-                </div>
-                <div class="axis-field">
-                  <label class="axis-badge axis-z" for="vtxZ">Z</label>
-                  <input type="number" id="vtxZ" step="0.01">
-                  <span class="unit-tag">m</span>
-                </div>
-              </div>
-              <button type="button" class="btn btn-action full-width" id="btnApplyVertex">Apply Vertex Position</button>
-            </div>
-
-            <!-- Face Controls -->
-            <div id="faceControls">
-              <p class="helper-copy">Insets triangle edges and extrudes cap along outward surface normal (<strong>+N</strong>).</p>
-              <div class="slider-row">
-                <label for="faceInset">Inset ratio</label>
-                <input type="range" id="faceInset" min="0.02" max="0.45" step="0.01" value="0.22">
-                <output id="faceInsetVal">0.22</output>
-              </div>
-              <div class="form-row">
-                <label for="faceRaise">Extrude height (m)</label>
-                <input type="number" id="faceRaise" min="0.005" max="100" step="0.01" value="0.12">
-              </div>
-              <button type="button" class="btn btn-action full-width" id="btnApplyFace">Inset &amp; Extrude Face</button>
-            </div>
-          </section>
-
-          <!-- Card 2: Prop Alignment & Transform -->
-          <section class="studio-card">
-            <div class="card-title">Prop Alignment &amp; Transform</div>
-            <div class="btn-row-2">
-              <button type="button" class="btn" id="btnSnapFloor" title="Place object minimum Y directly on Y = 0 ground plane">Snap Floor (Y=0)</button>
-              <button type="button" class="btn" id="btnCenterOrigin" title="Center bounding box on world origin (0, 0, 0)">Center Origin</button>
-            </div>
-            <div class="field-label-row">
-              <span class="helper-copy">Offset object (metres)</span>
-            </div>
-            <div class="transform-inline">
-              <div class="mini-xyz-labeled">
-                <label class="mini-axis">
-                  <span class="axis-tag axis-x">X</span>
-                  <input type="number" id="moveX" value="0.00" step="0.05" aria-label="Offset X metres">
-                </label>
-                <label class="mini-axis">
-                  <span class="axis-tag axis-y">Y</span>
-                  <input type="number" id="moveY" value="0.00" step="0.05" aria-label="Offset Y metres">
-                </label>
-                <label class="mini-axis">
-                  <span class="axis-tag axis-z">Z</span>
-                  <input type="number" id="moveZ" value="0.00" step="0.05" aria-label="Offset Z metres">
-                </label>
-              </div>
-              <button type="button" class="btn" id="btnMoveObj">Offset</button>
+          <!-- Empty-State Custom Primitive Builder (mirrors Native empty inspector!) -->
+          <section class="studio-card" id="inspectorEmptyBuilder" hidden>
+            <div class="card-title">Custom Primitive Dimensions</div>
+            <p class="helper-copy">Configure exact metre dimensions for a new static prop mesh.</p>
+            <div class="prim-grid" id="emptyPrimSelector" role="radiogroup" aria-label="Custom primitive shape">
+              <button type="button" class="prim-chip is-active" data-empty-prim="Cube" aria-pressed="true">Cube</button>
+              <button type="button" class="prim-chip" data-empty-prim="Cylinder" aria-pressed="false">Cylinder</button>
+              <button type="button" class="prim-chip" data-empty-prim="Sphere" aria-pressed="false">Sphere</button>
+              <button type="button" class="prim-chip" data-empty-prim="Cone" aria-pressed="false">Cone</button>
+              <button type="button" class="prim-chip" data-empty-prim="Torus" aria-pressed="false">Torus</button>
+              <button type="button" class="prim-chip" data-empty-prim="Plane" aria-pressed="false">Plane</button>
             </div>
             <div class="form-row">
-              <label for="scaleFactor">Uniform scale</label>
-              <div class="inline-action">
-                <input type="number" id="scaleFactor" value="1.10" min="0.05" max="50" step="0.05">
-                <button type="button" class="btn" id="btnScaleObj">Scale</button>
-              </div>
+              <label for="emptyPrimW" id="emptyPrimWLabel">Width (m)</label>
+              <input type="number" id="emptyPrimW" value="1.00" min="0.02" max="1000" step="0.05">
             </div>
+            <div class="form-row">
+              <label for="emptyPrimH" id="emptyPrimHLabel">Height (m)</label>
+              <input type="number" id="emptyPrimH" value="1.00" min="0.02" max="1000" step="0.05">
+            </div>
+            <div class="form-row">
+              <label for="emptyPrimD" id="emptyPrimDLabel">Depth (m)</label>
+              <input type="number" id="emptyPrimD" value="1.00" min="0.00" max="1000" step="0.05">
+            </div>
+            <button type="button" class="btn btn-action full-width" id="btnBuildEmptyPrimitive">Build Custom Primitive</button>
           </section>
 
-          <!-- Card 3: PBR Surface Material -->
-          <section class="studio-card">
-            <div class="card-title">PBR Surface Material</div>
-            <div class="preset-chips" id="pbrPresets">
-              <button type="button" class="preset-chip is-active" data-preset="strike"><i style="background:#d96b1c"></i>Strike</button>
-              <button type="button" class="preset-chip" data-preset="titanium"><i style="background:#bcc4d1"></i>Titanium</button>
-              <button type="button" class="preset-chip" data-preset="polymer"><i style="background:#333b47"></i>Polymer</button>
-              <button type="button" class="preset-chip" data-preset="concrete"><i style="background:#8f918c"></i>Concrete</button>
-              <button type="button" class="preset-chip" data-preset="brass"><i style="background:#dba847"></i>Brass</button>
-            </div>
-            <div class="color-row">
-              <label for="matColorPicker">Base Albedo</label>
-              <div class="color-control">
-                <input type="color" id="matColorPicker" value="#d96b1c">
-                <code id="matColorHex">#D96B1C</code>
-              </div>
-            </div>
-            <div class="slider-row">
-              <label for="matMetallic">Metallic</label>
-              <input type="range" id="matMetallic" min="0" max="1" step="0.01" value="0.32">
-              <output id="matMetallicVal">0.32</output>
-            </div>
-            <div class="slider-row">
-              <label for="matRoughness">Roughness</label>
-              <input type="range" id="matRoughness" min="0.04" max="1" step="0.01" value="0.34">
-              <output id="matRoughnessVal">0.34</output>
-            </div>
-            <button type="button" class="btn btn-action full-width" id="btnApplyMaterial">Apply PBR Material</button>
-          </section>
+          <!-- Active Mesh Inspector Cards -->
+          <div class="inspector-active-cards" id="inspectorActiveCards">
+            <!-- Card 1: Active Element Sculpt -->
+            <section class="studio-card" id="cardSculpt">
+              <div class="card-title">Topology &amp; Element Sculpt</div>
 
-          <!-- Card 4: Dimensions, Source 2 Hammer Scale & Live Computed Float32 Fidelity -->
-          <section class="studio-card">
-            <div class="card-title">Prop Dimensions &amp; Source 2 Scale</div>
-            <div class="bounds-readout" id="boundsReadout"></div>
-            <div class="health-bar" id="fidelityBar" data-state="ok">
-              <svg class="health-icon" id="fidelityIcon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.2 6.4 11.4 12.8 4.8"/></svg>
-              <span class="health-text" id="fidelityText">Checking float32 glTF 2.0 fidelity…</span>
-            </div>
-          </section>
+              <!-- Vertex Controls -->
+              <div id="vertexControls" hidden>
+                <div class="axis-grid">
+                  <div class="axis-field">
+                    <label class="axis-badge axis-x" for="vtxX">X</label>
+                    <input type="number" id="vtxX" step="0.01">
+                    <span class="unit-tag">m</span>
+                  </div>
+                  <div class="axis-field">
+                    <label class="axis-badge axis-y" for="vtxY">Y</label>
+                    <input type="number" id="vtxY" step="0.01">
+                    <span class="unit-tag">m</span>
+                  </div>
+                  <div class="axis-field">
+                    <label class="axis-badge axis-z" for="vtxZ">Z</label>
+                    <input type="number" id="vtxZ" step="0.01">
+                    <span class="unit-tag">m</span>
+                  </div>
+                </div>
+                <button type="button" class="btn btn-action full-width" id="btnApplyVertex">Apply Vertex Position</button>
+              </div>
+
+              <!-- Face Controls -->
+              <div id="faceControls">
+                <p class="helper-copy">Insets triangle edges and extrudes cap along outward surface normal (<strong>+N</strong>).</p>
+                <div class="slider-row">
+                  <label for="faceInset">Inset ratio</label>
+                  <input type="range" id="faceInset" min="0.02" max="0.45" step="0.01" value="0.22">
+                  <output id="faceInsetVal">0.22</output>
+                </div>
+                <div class="form-row">
+                  <label for="faceRaise">Extrude height (m)</label>
+                  <input type="number" id="faceRaise" min="0.005" max="100" step="0.01" value="0.12">
+                </div>
+                <button type="button" class="btn btn-action full-width" id="btnApplyFace">Inset &amp; Extrude Face</button>
+              </div>
+            </section>
+
+            <!-- Card 2: Prop Alignment & Transform -->
+            <section class="studio-card">
+              <div class="card-title">Prop Alignment &amp; Transform</div>
+              <div class="btn-row-2">
+                <button type="button" class="btn" id="btnSnapFloor" title="Place object minimum Y directly on Y = 0 ground plane">Snap Floor (Y=0)</button>
+                <button type="button" class="btn" id="btnCenterOrigin" title="Center bounding box on world origin (0, 0, 0)">Center Origin</button>
+              </div>
+              <div class="field-label-row">
+                <span class="helper-copy">Offset object (metres)</span>
+              </div>
+              <div class="transform-inline">
+                <div class="mini-xyz-labeled">
+                  <label class="mini-axis">
+                    <span class="axis-tag axis-x">X</span>
+                    <input type="number" id="moveX" value="0.00" step="0.05" aria-label="Offset X metres">
+                  </label>
+                  <label class="mini-axis">
+                    <span class="axis-tag axis-y">Y</span>
+                    <input type="number" id="moveY" value="0.00" step="0.05" aria-label="Offset Y metres">
+                  </label>
+                  <label class="mini-axis">
+                    <span class="axis-tag axis-z">Z</span>
+                    <input type="number" id="moveZ" value="0.00" step="0.05" aria-label="Offset Z metres">
+                  </label>
+                </div>
+                <button type="button" class="btn" id="btnMoveObj">Offset</button>
+              </div>
+              <div class="form-row">
+                <label for="scaleFactor">Uniform scale</label>
+                <div class="inline-action">
+                  <input type="number" id="scaleFactor" value="1.10" min="0.05" max="50" step="0.05">
+                  <button type="button" class="btn" id="btnScaleObj">Scale</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- Card 3: PBR Surface Material -->
+            <section class="studio-card">
+              <div class="card-title">PBR Surface Material</div>
+              <div class="preset-chips" id="pbrPresets">
+                <button type="button" class="preset-chip is-active" data-preset="strike"><i style="background:#d96b1c"></i>Strike</button>
+                <button type="button" class="preset-chip" data-preset="titanium"><i style="background:#bcc4d1"></i>Titanium</button>
+                <button type="button" class="preset-chip" data-preset="polymer"><i style="background:#333b47"></i>Polymer</button>
+                <button type="button" class="preset-chip" data-preset="concrete"><i style="background:#8f918c"></i>Concrete</button>
+                <button type="button" class="preset-chip" data-preset="brass"><i style="background:#dba847"></i>Brass</button>
+              </div>
+              <div class="color-row">
+                <label for="matColorPicker">Base Albedo</label>
+                <div class="color-control">
+                  <input type="color" id="matColorPicker" value="#d96b1c">
+                  <code id="matColorHex">#D96B1C</code>
+                </div>
+              </div>
+              <div class="slider-row">
+                <label for="matMetallic">Metallic</label>
+                <input type="range" id="matMetallic" min="0" max="1" step="0.01" value="0.32">
+                <output id="matMetallicVal">0.32</output>
+              </div>
+              <div class="slider-row">
+                <label for="matRoughness">Roughness</label>
+                <input type="range" id="matRoughness" min="0.04" max="1" step="0.01" value="0.34">
+                <output id="matRoughnessVal">0.34</output>
+              </div>
+              <button type="button" class="btn btn-action full-width" id="btnApplyMaterial">Apply PBR Material</button>
+            </section>
+
+            <!-- Card 4: Dimensions, Source 2 Hammer Scale & Live Computed Float32 Fidelity -->
+            <section class="studio-card">
+              <div class="card-title">Prop Dimensions &amp; Source 2 Scale</div>
+              <div class="bounds-readout" id="boundsReadout"></div>
+              <div class="health-bar" id="fidelityBar" data-state="ok">
+                <svg class="health-icon" id="fidelityIcon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.2 6.4 11.4 12.8 4.8"/></svg>
+                <span class="health-text" id="fidelityText">Checking float32 glTF 2.0 fidelity…</span>
+              </div>
+            </section>
+          </div>
         </div>
       </aside>
     </main>
 
-    <!-- Secondary Workspace: OBJ Batch Utility (explicit grid-row: 2 / 4, never collapses!) -->
+    <!-- Secondary Workspace: Full-Height 2-Column OBJ Batch Utility (Native Parity!) -->
     <section class="obj-workspace" id="objWorkspace" role="tabpanel" aria-labelledby="tabObjUtility" hidden>
-      <div class="obj-grid">
-        <div class="studio-card obj-controls-card" id="objDropZone">
-          <div class="card-title">Non-Destructive Wavefront OBJ Inspector &amp; Transform</div>
-          <p class="helper-copy">Validates convex planar polygon fidelity, UV/normal completeness, float32 precision, and SHA-256 source fingerprints before writing transformed OBJ prop files.</p>
+      <div class="obj-split">
+        <!-- Left Control Sidebar -->
+        <aside class="obj-sidebar" aria-label="OBJ Inspector Controls">
+          <div class="obj-intro">
+            <h2>Non-Destructive OBJ Inspector &amp; Transform</h2>
+            <p class="helper-copy">Validates convex planar polygon fidelity, UV/normal completeness, float32 precision, and SHA-256 source fingerprints without modifying source bytes.</p>
+          </div>
 
-          <div class="obj-source-actions">
-            <button type="button" class="btn btn-primary" id="btnBatchOpenObj">
+          <section class="studio-card obj-dropzone-card" id="objDropZone">
+            <div class="card-title">Source OBJ &amp; Reference Cube</div>
+            <div class="drop-cue" id="objDropCue">
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 10V2.5m0 7.5L5 7m3 3 3-3M2.5 11.5v2h11v-2"/></svg>
-              Open Source OBJ…
-            </button>
-            <input type="file" id="batchObjFileInput" accept=".obj" hidden>
-            <span class="muted-label" id="batchSourceName">No OBJ selected (or drop .obj here)</span>
-          </div>
-
-          <div class="section-divider"></div>
-
-          <div class="form-row">
-            <label for="batchEdge">Reference Cube Edge (units)</label>
-            <div class="inline-action">
-              <input type="number" id="batchEdge" value="64" min="0.1" step="1">
-              <button type="button" class="btn btn-action" id="btnBatchGenCube">Generate &amp; Inspect Cube</button>
+              <div class="drop-cue-text">
+                <strong id="batchSourceName">Drop a Wavefront .obj file here</strong>
+                <span>or choose a source prop below</span>
+              </div>
             </div>
-          </div>
+            <div class="obj-source-actions">
+              <button type="button" class="btn btn-action" id="btnBatchOpenObj">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 10V2.5m0 7.5L5 7m3 3 3-3M2.5 11.5v2h11v-2"/></svg>
+                Open Source OBJ…
+              </button>
+              <input type="file" id="batchObjFileInput" accept=".obj" hidden>
+            </div>
+            <div class="section-divider"></div>
+            <div class="form-row">
+              <label for="batchEdge">Reference Cube Edge (units)</label>
+              <div class="inline-action">
+                <input type="number" id="batchEdge" value="64" min="0.1" step="1">
+                <button type="button" class="btn" id="btnBatchGenCube">Generate &amp; Inspect</button>
+              </div>
+            </div>
+          </section>
 
-          <div class="section-divider"></div>
+          <section class="studio-card">
+            <div class="card-title">Live Transform &amp; Outputs</div>
+            <div class="field-label-row">
+              <span class="helper-copy">Translate XYZ &amp; Uniform Scale</span>
+            </div>
+            <div class="batch-transform-grid">
+              <label class="mini-axis">
+                <span class="axis-tag axis-x">X</span>
+                <input type="number" id="batchTx" value="0" step="1" aria-label="Translate X">
+              </label>
+              <label class="mini-axis">
+                <span class="axis-tag axis-y">Y</span>
+                <input type="number" id="batchTy" value="0" step="1" aria-label="Translate Y">
+              </label>
+              <label class="mini-axis">
+                <span class="axis-tag axis-z">Z</span>
+                <input type="number" id="batchTz" value="0" step="1" aria-label="Translate Z">
+              </label>
+              <label class="mini-axis">
+                <span class="axis-tag axis-scale">S</span>
+                <input type="number" id="batchScale" value="1.0" min="0.001" step="0.1" aria-label="Uniform Scale">
+              </label>
+            </div>
 
-          <div class="field-label-row">
-            <span class="helper-copy">Translate XYZ &amp; Uniform Scale</span>
-          </div>
-          <div class="batch-transform-grid">
-            <label class="mini-axis">
-              <span class="axis-tag axis-x">X</span>
-              <input type="number" id="batchTx" value="0" step="1" aria-label="Translate X">
-            </label>
-            <label class="mini-axis">
-              <span class="axis-tag axis-y">Y</span>
-              <input type="number" id="batchTy" value="0" step="1" aria-label="Translate Y">
-            </label>
-            <label class="mini-axis">
-              <span class="axis-tag axis-z">Z</span>
-              <input type="number" id="batchTz" value="0" step="1" aria-label="Translate Z">
-            </label>
-            <label class="mini-axis">
-              <span class="axis-tag axis-scale">S</span>
-              <input type="number" id="batchScale" value="1.0" min="0.001" step="0.1" aria-label="Uniform Scale">
-            </label>
-          </div>
+            <div class="batch-preview-bounds" id="batchPreviewBounds">
+              Transformed bounds will appear once a valid source OBJ is loaded.
+            </div>
 
-          <div class="batch-preview-bounds" id="batchPreviewBounds">
-            Transformed bounds will appear once a valid source OBJ is loaded.
-          </div>
+            <div class="btn-row-2">
+              <button type="button" class="btn btn-action" id="btnBatchExport" disabled>Download Transformed OBJ</button>
+              <button type="button" class="btn" id="btnBatchReportDownload" disabled>Download Audit JSON</button>
+            </div>
+          </section>
+        </aside>
 
-          <div class="btn-row-2">
-            <button type="button" class="btn btn-action" id="btnBatchExport" disabled>Download Transformed OBJ</button>
-            <button type="button" class="btn" id="btnBatchReportDownload" disabled>Download Audit JSON</button>
-          </div>
-        </div>
+        <!-- Right Studio Stage: Live 3D Transformed OBJ Preview + Structured Audit Panel -->
+        <div class="obj-stage">
+          <section class="viewport-stage obj-viewport-stage" id="objViewportStage" aria-label="3D OBJ Live Transform Preview">
+            <canvas id="objViewportCanvas" tabindex="0" role="application" aria-label="Interactive 3D OBJ transform preview"></canvas>
 
-        <div class="studio-card obj-report-card">
-          <div class="card-title-row">
-            <span class="card-title">Geometry &amp; SHA-256 Fingerprint Audit</span>
-            <span class="count-pill" id="batchAuditStatus">Idle</span>
-          </div>
-          <pre class="report-pre" id="batchReportOutput">Open an OBJ file or generate a reference cube to validate planar convex polygons, UV/normal completeness, bounds, and SHA-256 source digest.</pre>
+            <div class="empty-overlay" id="objEmptyOverlay">
+              <div class="empty-card">
+                <h3>Open a Wavefront OBJ or generate a reference cube</h3>
+                <p>Inspect planar convex polygons, verify SHA-256 source fingerprints, and preview live translation and scale transforms in 3D before exporting.</p>
+                <div class="empty-actions">
+                  <button type="button" class="btn btn-primary" id="btnObjEmptyOpen">Open Source OBJ…</button>
+                  <button type="button" class="btn" id="btnObjEmptyCube">Generate Reference Cube</button>
+                </div>
+                <div class="empty-hint">Drop .obj anywhere on left card &middot; Source bytes are never modified</div>
+              </div>
+            </div>
+
+            <div class="vp-hud-row" id="objHudRow" hidden>
+              <div class="vp-hud-pill" id="objHudLeft">OBJ Preview</div>
+              <div class="vp-hud-pill" id="objHudRight">0.00 × 0.00 × 0.00</div>
+            </div>
+          </section>
+
+          <section class="audit-panel" aria-label="Geometry and SHA-256 Audit">
+            <div class="audit-head">
+              <div class="card-title">Geometry &amp; SHA-256 Fingerprint Audit</div>
+              <span class="count-pill" id="batchAuditStatus">Idle</span>
+            </div>
+
+            <div class="audit-metrics" id="batchMetricsStrip">
+              <span class="metric-pill" id="batchMetricVerts">0 vertices</span>
+              <span class="metric-pill" id="batchMetricFaces">0 faces</span>
+              <span class="metric-pill" id="batchMetricTris">0 tris</span>
+              <span class="metric-pill" id="batchMetricUvs">0 UVs</span>
+              <span class="metric-pill" id="batchMetricNormals">0 normals</span>
+            </div>
+
+            <div class="audit-sha-row">
+              <span class="sha-label">SHA-256</span>
+              <code class="sha-value" id="batchShaValue">—</code>
+              <button type="button" class="btn btn-compact" id="btnCopySha256" disabled>Copy SHA-256</button>
+            </div>
+
+            <div class="audit-bounds-strip" id="batchBoundsStrip">Source bounds: —</div>
+            <div class="audit-warnings" id="batchWarningsList" hidden></div>
+
+            <details class="raw-json-disclosure" id="batchRawDetails">
+              <summary>Raw JSON Inspection Report</summary>
+              <pre class="report-pre" id="batchReportOutput">Open an OBJ file or generate a reference cube to validate planar convex polygons, UV/normal completeness, bounds, and SHA-256 source digest.</pre>
+            </details>
+          </section>
         </div>
       </div>
     </section>
@@ -444,7 +530,7 @@
   <dialog class="studio-dialog" id="shortcutsModal" closedby="any" aria-labelledby="shortcutsTitle">
     <div class="modal-card">
       <div class="modal-header">
-        <h1 id="shortcutsTitle">ModelStrike Studio Controls</h1>
+        <h2 id="shortcutsTitle">ModelStrike Studio Controls</h2>
         <button type="button" class="icon-btn" id="btnCloseShortcuts" aria-label="Close shortcuts" autofocus>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
         </button>
@@ -471,7 +557,7 @@
   <dialog class="studio-dialog" id="confirmModal" aria-labelledby="confirmTitle">
     <div class="modal-card">
       <div class="modal-header">
-        <h1 id="confirmTitle">Unsaved mesh edits</h1>
+        <h2 id="confirmTitle">Unsaved mesh edits</h2>
         <button type="button" class="icon-btn" id="btnConfirmClose" aria-label="Cancel">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
         </button>

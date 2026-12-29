@@ -313,6 +313,32 @@ test("Real Chromium E2E: 1440x900 + 1024x768 layout, 3D orbit/sculpt/undo, float
       await cdp.screenshot(path.join(ROOT, "docs/screenshots/web-studio-1440x900.png"));
     }
 
+    // 1b. Clean 1024x768 responsive check & screenshot BEFORE running destructive/error test mutations!
+    await cdp.setViewport(1024, 768);
+    await sleep(180);
+    const layout1024 = await cdp.eval(`(() => {
+      const vp = document.getElementById('viewportStage').getBoundingClientRect();
+      const tb = document.getElementById('vpToolbar').getBoundingClientRect();
+      const sb = document.querySelector('.status-bar').getBoundingClientRect();
+      const rp = document.querySelector('.inspector-scroll');
+      return {
+        toolbarClearsGizmo: tb.right <= vp.right - 84,
+        viewportWidth: vp.width,
+        statusBarHeight: sb.height,
+        noHorizontalOverflow: document.documentElement.scrollWidth <= 1024,
+        noInspectorHScroll: rp.scrollWidth <= rp.clientWidth + 1,
+      };
+    })()`);
+    assert.equal(layout1024.toolbarClearsGizmo, true, "Toolbar must wrap cleanly clear of gizmo at 1024x768");
+    assert.ok(layout1024.viewportWidth >= 460, `Viewport must keep healthy width at 1024px (got ${layout1024.viewportWidth})`);
+    assert.equal(layout1024.noHorizontalOverflow, true, "Zero horizontal overflow at 1024x768");
+    assert.equal(layout1024.noInspectorHScroll, true, "Zero horizontal clipping inside Studio Inspector at 1024x768");
+    if (CAPTURE) {
+      await cdp.screenshot(path.join(ROOT, "docs/screenshots/web-studio-1024x768.png"));
+    }
+    await cdp.setViewport(1440, 900);
+    await sleep(140);
+
     // 2. Layout & non-overlap verification at 1440x900
     const layout1440 = await cdp.eval(`(() => {
       const vp = document.getElementById('viewportStage').getBoundingClientRect();
@@ -414,7 +440,7 @@ test("Real Chromium E2E: 1440x900 + 1024x768 layout, 3D orbit/sculpt/undo, float
     await sleep(60);
     assert.equal(await cdp.eval(`document.getElementById('outlinerTriBadge').textContent`), "36 tris", "Canceling confirm guard preserves edits");
 
-    // 7. Real Float32 Fidelity failure check (deliberate collapse at X = 1,000,000!)
+    // 7. Real Float32 Fidelity failure check (deliberate collapse at X = 50,000,000!)
     await cdp.eval(`(() => {
       document.getElementById('moveX').value = '50000000';
       document.getElementById('btnMoveObj').click();
@@ -430,8 +456,11 @@ test("Real Chromium E2E: 1440x900 + 1024x768 layout, 3D orbit/sculpt/undo, float
     await cdp.eval(`document.getElementById('btnExportGltf').click()`);
     const blockedMsg = await cdp.eval(`document.getElementById('statusMessage').textContent`);
     assert.match(blockedMsg, /export blocked/i);
-    // Undo extreme offset -> fidelity returns to ok
-    await cdp.eval(`document.getElementById('btnHeaderUndo').click()`);
+    // Undo extreme offset & reset offset field -> fidelity returns to ok
+    await cdp.eval(`(() => {
+      document.getElementById('btnHeaderUndo').click();
+      document.getElementById('moveX').value = '0.00';
+    })()`);
     await sleep(60);
     assert.equal(await cdp.eval(`document.getElementById('fidelityBar').dataset.state`), "ok");
 
@@ -478,30 +507,49 @@ test("Real Chromium E2E: 1440x900 + 1024x768 layout, 3D orbit/sculpt/undo, float
     assert.equal(await cdp.eval(`document.getElementById('shortcutsModal').open`), false, "Escape must close native shortcuts <dialog>");
     assert.equal(await cdp.eval(`document.activeElement?.id`), "btnShortcuts", "Closing native <dialog> must restore focus to invoker");
 
-    // 10. Switch to OBJ Batch Utility: verify non-collapsed layout + real OBJ upload + real SHA-256 + concave rejection!
+    // 10. Switch to OBJ Batch Utility: verify workspace isolation, non-collapsed layout, live 3D OBJ preview, SHA-256 & CTA promotion!
+    const trisBeforeObjTab = await cdp.eval(`document.getElementById('outlinerTriBadge').textContent`);
     await cdp.eval(`document.getElementById('tabObjUtility').click()`);
     await sleep(120);
-    const objLayout = await cdp.eval(`(() => {
+    const objIsolation = await cdp.eval(`(() => {
       const ws = document.getElementById('objWorkspace').getBoundingClientRect();
       const sb = document.querySelector('.status-bar').getBoundingClientRect();
-      return { wsHeight: ws.height, wsWidth: ws.width, sbHeight: sb.height, sbTop: sb.top };
+      return {
+        wsHeight: ws.height,
+        sbHeight: sb.height,
+        docBadgeHidden: document.getElementById('docBadge').hidden,
+        historyHidden: document.getElementById('historyCluster').hidden,
+      };
     })()`);
-    assert.ok(objLayout.wsHeight >= 600, `OBJ Batch Utility workspace must NOT collapse into 40px strip (got ${objLayout.wsHeight}px)`);
-    assert.ok(objLayout.sbHeight <= 32, `Status bar must stay ~28px in OBJ Utility (got ${objLayout.sbHeight}px)`);
+    assert.ok(objIsolation.wsHeight >= 600, `OBJ Batch Utility workspace must NOT collapse (got ${objIsolation.wsHeight}px)`);
+    assert.ok(objIsolation.sbHeight <= 32, `Status bar must stay ~28px in OBJ Utility (got ${objIsolation.sbHeight}px)`);
+    assert.equal(objIsolation.docBadgeHidden, true, "Mesh doc badge must hide in OBJ Batch Utility");
+    assert.equal(objIsolation.historyHidden, true, "Mesh Undo/Redo cluster must hide in OBJ Batch Utility");
 
-    // Upload real valid OBJ and verify exact SHA-256 match!
+    // Pressing Ctrl+Z inside OBJ Batch Utility must NOT mutate the hidden Mesh Studio document!
+    await cdp.pressKey("z", 2);
+    assert.equal(await cdp.eval(`document.getElementById('outlinerTriBadge').textContent`), trisBeforeObjTab, "Mesh hotkeys must be gated off in OBJ Batch Utility");
+
+    // Upload real valid OBJ and verify exact SHA-256, live 3D preview & promoted Strike Orange Export CTA!
     const validObjContent =
       "v 0 0 0\nv 2 0 0\nv 2 2 0\nv 0 2 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvn 0 0 1\nf 1/1/1 2/2/1 3/3/1 4/4/1\n";
     const expectedSha = crypto.createHash("sha256").update(validObjContent, "utf8").digest("hex");
     const validObjPath = path.join(tmpDir, "valid-quad.obj");
     fs.writeFileSync(validObjPath, validObjContent, "utf8");
     await cdp.setFileInput("#batchObjFileInput", [validObjPath]);
-    await sleep(150);
-    const batchReport = JSON.parse(await cdp.eval(`document.getElementById('batchReportOutput').textContent`));
-    assert.equal(batchReport.source_sha256, expectedSha, "Web OBJ Batch Utility must output exact cryptographic SHA-256");
-    assert.equal(batchReport.vertices, 4);
-    assert.equal(batchReport.faces, 1);
-    assert.equal(batchReport.triangles_after_fan, 2);
+    await sleep(160);
+    const batchCheck = await cdp.eval(`(() => ({
+      report: JSON.parse(document.getElementById('batchReportOutput').textContent),
+      shaText: document.getElementById('batchShaValue').textContent,
+      emptyHidden: document.getElementById('objEmptyOverlay').hidden,
+      exportIsPrimary: document.getElementById('btnBatchExport').classList.contains('btn-primary'),
+      openIsPrimary: document.getElementById('btnBatchOpenObj').classList.contains('btn-primary'),
+    }))()`);
+    assert.equal(batchCheck.report.source_sha256, expectedSha, "Web OBJ Batch Utility must output exact cryptographic SHA-256");
+    assert.equal(batchCheck.shaText, expectedSha);
+    assert.equal(batchCheck.emptyHidden, true, "Live 3D OBJ preview overlay must clear when valid OBJ is loaded");
+    assert.equal(batchCheck.exportIsPrimary, true, "Download Transformed OBJ must promote to singular Strike Orange CTA");
+    assert.equal(batchCheck.openIsPrimary, false, "Open Source OBJ must demote to secondary action once OBJ is loaded");
 
     // Edit translate/scale -> verify live transformed bounds preview
     await cdp.eval(`(() => {
@@ -511,6 +559,25 @@ test("Real Chromium E2E: 1440x900 + 1024x768 layout, 3D orbit/sculpt/undo, float
     })()`);
     const previewBounds = await cdp.eval(`document.getElementById('batchPreviewBounds').textContent`);
     assert.match(previewBounds, /10\.000\.\.14\.000/);
+
+    // Generate & Inspect a 3D Reference Cube (2m edge, translated & scaled) so both live 3D OBJ preview & audit showcase a crisp 3D prop!
+    await cdp.eval(`(() => {
+      document.getElementById('batchEdge').value = '2';
+      document.getElementById('batchTx').value = '1.5';
+      document.getElementById('batchTy').value = '0.5';
+      document.getElementById('batchTz').value = '0';
+      document.getElementById('batchScale').value = '1.25';
+      document.getElementById('btnBatchGenCube').click();
+    })()`);
+    await sleep(160);
+    const cubeAudit = await cdp.eval(`({
+      verts: document.getElementById('batchMetricVerts').textContent,
+      tris: document.getElementById('batchMetricTris').textContent,
+      shaLen: document.getElementById('batchShaValue').textContent.length,
+    })`);
+    assert.equal(cubeAudit.verts, "24 vertices");
+    assert.equal(cubeAudit.tris, "12 tris");
+    assert.equal(cubeAudit.shaLen, 64, "Reference cube audit must compute full 64-hex SHA-256");
 
     if (CAPTURE) {
       await cdp.screenshot(path.join(ROOT, "docs/screenshots/web-obj-utility-1440x900.png"));
@@ -525,32 +592,45 @@ test("Real Chromium E2E: 1440x900 + 1024x768 layout, 3D orbit/sculpt/undo, float
     assert.equal(await cdp.eval(`document.getElementById('batchAuditStatus').textContent`), "Rejected");
     assert.equal(await cdp.eval(`document.getElementById('btnBatchExport').disabled`), true);
 
-    // 11. Responsive min-desktop viewport test (1024x768) back in 3D Mesh Studio
+    // 11. Empty Scene E2E verification (zero crash, all mesh controls disabled, vpToolbar hidden, Custom Primitive Builder shown!)
     await cdp.eval(`document.getElementById('tabMeshStudio').click()`);
-    // Clear splitter inline override so responsive CSS media query applies cleanly
     await cdp.eval(`document.getElementById('meshWorkspace').style.gridTemplateColumns = ''`);
-    await cdp.setViewport(1024, 768);
-    await sleep(180);
-    const layout1024 = await cdp.eval(`(() => {
-      const vp = document.getElementById('viewportStage').getBoundingClientRect();
-      const tb = document.getElementById('vpToolbar').getBoundingClientRect();
-      const sb = document.querySelector('.status-bar').getBoundingClientRect();
-      const rp = document.querySelector('.inspector-scroll');
+    await cdp.eval(`document.getElementById('btnClearScene').click()`);
+    await sleep(80);
+    if (await cdp.eval(`document.getElementById('confirmModal').open`)) {
+      await cdp.eval(`document.getElementById('btnConfirmDiscard').click()`);
+      await sleep(80);
+    }
+    const emptyStateCheck = await cdp.eval(`(() => {
+      const disabledIds = [
+        'btnClearScene', 'btnApplyVertex', 'btnApplyFace',
+        'btnSnapFloor', 'btnCenterOrigin', 'btnMoveObj', 'btnScaleObj',
+        'btnApplyMaterial', 'modeVertices', 'modeFaces', 'outlinerFilter',
+      ];
       return {
-        toolbarClearsGizmo: tb.right <= vp.right - 84,
-        viewportWidth: vp.width,
-        statusBarHeight: sb.height,
-        noHorizontalOverflow: document.documentElement.scrollWidth <= 1024,
-        noInspectorHScroll: rp.scrollWidth <= rp.clientWidth + 1,
+        allDisabled: disabledIds.every((id) => document.getElementById(id).disabled === true),
+        presetsDisabled: Array.from(document.querySelectorAll('[data-preset]')).every((el) => el.disabled === true),
+        vpToolbarHidden: document.getElementById('vpToolbar').hidden === true,
+        emptyBuilderVisible: document.getElementById('inspectorEmptyBuilder').hidden === false,
+        activeCardsHidden: document.getElementById('inspectorActiveCards').hidden === true,
       };
     })()`);
-    assert.equal(layout1024.toolbarClearsGizmo, true, "Toolbar must wrap cleanly clear of gizmo at 1024x768");
-    assert.ok(layout1024.viewportWidth >= 460, `Viewport must keep healthy width at 1024px (got ${layout1024.viewportWidth})`);
-    assert.equal(layout1024.noHorizontalOverflow, true, "Zero horizontal overflow at 1024x768");
-    assert.equal(layout1024.noInspectorHScroll, true, "Zero horizontal clipping inside Studio Inspector at 1024x768");
+    assert.equal(emptyStateCheck.allDisabled, true, "All mesh-only controls must disable on Empty Scene");
+    assert.equal(emptyStateCheck.presetsDisabled, true, "All PBR preset buttons must disable on Empty Scene");
+    assert.equal(emptyStateCheck.vpToolbarHidden, true, "Viewport toolbar must hide on Empty Scene");
+    assert.equal(emptyStateCheck.emptyBuilderVisible, true, "Empty Custom Primitive Builder must appear on Empty Scene");
+    assert.equal(emptyStateCheck.activeCardsHidden, true, "Active mesh cards must hide on Empty Scene");
+
+    // Programmatically dispatching clicks on disabled PBR/Apply buttons must cause ZERO errors!
+    await cdp.eval(`(() => {
+      document.getElementById('btnApplyMaterial').dispatchEvent(new Event('click'));
+      document.querySelector('[data-preset="strike"]').dispatchEvent(new Event('click'));
+      document.getElementById('btnSnapFloor').dispatchEvent(new Event('click'));
+    })()`);
+    await sleep(80);
 
     if (CAPTURE) {
-      await cdp.screenshot(path.join(ROOT, "docs/screenshots/web-studio-1024x768.png"));
+      await cdp.screenshot(path.join(ROOT, "docs/screenshots/web-empty-state-1440x900.png"));
     }
 
     // Final error check
