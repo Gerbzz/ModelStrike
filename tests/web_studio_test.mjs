@@ -51,27 +51,42 @@ test("approved branding assets and runtime bindings remain exact", () => {
   assert.ok(uiBin.includes('windows_subsystem = "windows"'));
 });
 
-test("2026 dark-studio design tokens and WCAG AA contrast hold across native Rust and web studio", () => {
+test("2026 cobalt-slate dark-studio design tokens and WCAG AA contrast hold across native Rust and web studio", () => {
   const themeRs = fs.readFileSync(path.join(ROOT, "src/ui/theme.rs"), "utf8");
-  assert.ok(themeRs.includes("from_rgb(17, 19, 24)"), "native chrome #111318");
-  assert.ok(themeRs.includes("from_rgb(24, 27, 34)"), "native panel #181b22");
-  assert.ok(themeRs.includes("from_rgb(12, 14, 19)"), "native viewport #0c0e13");
+  assert.ok(themeRs.includes("from_rgb(14, 21, 37)"), "native chrome #0e1525");
+  assert.ok(themeRs.includes("from_rgb(19, 26, 40)"), "native panel #131a28");
+  assert.ok(themeRs.includes("from_rgb(10, 14, 23)"), "native viewport #0a0e17");
   assert.ok(themeRs.includes("from_rgb(249, 115, 22)"), "native Strike orange #f97316");
+  assert.ok(themeRs.includes("from_rgb(29, 53, 92)"), "native cobalt selection #1d355c");
+  assert.ok(
+    !themeRs.includes("visuals.selection.bg_fill = ACCENT_STRIKE"),
+    "native selection must never pair white text on solid Strike Orange (2.80:1 fail)"
+  );
 
   const css = fs.readFileSync(path.join(ROOT, "web/studio.css"), "utf8");
-  assert.ok(css.includes("--bg-chrome: #111318"));
-  assert.ok(css.includes("--bg-panel: #181b22"));
-  assert.ok(css.includes("--bg-viewport: #0c0e13"));
+  assert.ok(css.includes("--bg-chrome: #0e1525"));
+  assert.ok(css.includes("--bg-panel: #131a28"));
+  assert.ok(css.includes("--bg-viewport: #0a0e17"));
   assert.ok(css.includes("--accent-strike: #f97316"));
+  assert.ok(css.includes("--text-muted: #92a4c0"));
+  assert.ok(css.includes("grid-row: 2 / 4"), "OBJ Batch Utility must span rows 2-3 explicitly");
 
-  // WCAG AA >= 4.5:1 contrast ratios for studio foreground/background pairs
-  assert.ok(contrastRatio("#f1f5f9", "#111318") >= 14.0, "primary text on chrome");
-  assert.ok(contrastRatio("#f1f5f9", "#181b22") >= 13.0, "primary text on panel");
-  assert.ok(contrastRatio("#94a3b8", "#181b22") >= 5.5, "secondary text on panel");
+  // WCAG AA >= 4.5:1 contrast ratios across EVERY foreground/background pair (including muted & axes!)
+  assert.ok(contrastRatio("#f1f5fb", "#0e1525") >= 14.0, "primary text on chrome");
+  assert.ok(contrastRatio("#f1f5fb", "#131a28") >= 13.0, "primary text on panel");
+  assert.ok(contrastRatio("#b6c5dc", "#1b2436") >= 7.5, "secondary text on elevated card");
+  assert.ok(contrastRatio("#92a4c0", "#1b2436") >= 5.0, "muted text on elevated card (>=4.5:1)");
+  assert.ok(contrastRatio("#92a4c0", "#243047") >= 4.6, "muted text on hover (>=4.5:1)");
   assert.ok(contrastRatio("#140c06", "#f97316") >= 6.5, "dark ink on Strike orange primary button");
+  assert.ok(contrastRatio("#f1f5fb", "#1d355c") >= 10.0, "primary text on cobalt selection");
+  assert.ok(contrastRatio("#ff7a7a", "#1b2436") >= 5.0, "Axis X label contrast (>=4.5:1)");
+  assert.ok(contrastRatio("#4ade80", "#1b2436") >= 8.0, "Axis Y label contrast (>=4.5:1)");
+  assert.ok(contrastRatio("#6cb0ff", "#1b2436") >= 6.0, "Axis Z label contrast (>=4.5:1)");
 
   const html = fs.readFileSync(path.join(ROOT, "web/index.html"), "utf8");
   assert.ok(html.includes("../assets/branding/ModelStrike.png"));
+  assert.ok(!html.includes("3D PROP AUTHORING STUDIO"), "banned kicker pill must be removed");
+  assert.ok(!html.includes("GLB Fidelity Verified"), "hardcoded fake GLB badge must be removed");
   assert.ok(!/lorem ipsum/i.test(html));
 });
 
@@ -188,6 +203,8 @@ function createStudioHarness() {
           return { addColorStop() {} };
         },
         fillRect() {},
+        rect() {},
+        roundRect() {},
         beginPath() {},
         moveTo() {},
         lineTo() {},
@@ -198,6 +215,10 @@ function createStudioHarness() {
         fillText() {},
       };
     }
+    contains() {
+      return false;
+    }
+    focus() {}
   }
 
   // Parse IDs and data-* elements from web/index.html
@@ -257,8 +278,12 @@ function createStudioHarness() {
     },
     document: documentMock,
     getComputedStyle() {
-      return { gridTemplateColumns: "258px 4px 852px 4px 318px" };
+      return { gridTemplateColumns: "248px 5px 880px 5px 304px" };
     },
+    TextEncoder,
+    Uint8Array,
+    Uint32Array,
+    Float32Array,
     Blob: class FakeBlob {
       constructor(parts, opts = {}) {
         this.content = parts.join("");
@@ -284,10 +309,8 @@ function createStudioHarness() {
     Map,
     Set,
     JSON,
-    Float32Array,
-    Uint32Array,
-    Uint8Array,
     Error,
+    RegExp,
     parseInt,
     parseFloat,
     Infinity,
@@ -347,6 +370,38 @@ test("web studio runtime exports multi-object glTF 2.0 & OBJ and synchronizes ve
   const objText = blobStore.get(objDownload.href);
   assert.ok(objText.includes("o Crate_Chassis"));
   assert.ok(objText.includes("o Strike_Access_Lid"));
+
+  // 6. Real float32 fidelity check passes on normal mesh and updates live
+  assert.equal(elementsById.get("fidelityBar").dataset.state, "ok");
+  assert.match(elementsById.get("fidelityText").textContent, /float32 glTF 2\.0 Fidelity Passed/);
+
+  // 7. Primitive popover toggles aria-expanded accurately
+  const btnPrim = elementsById.get("btnAddPrimitive");
+  btnPrim.click();
+  assert.equal(btnPrim["aria-expanded"], "true");
+  btnPrim.click();
+  assert.equal(btnPrim["aria-expanded"], "false");
+
+  // 8. Undo/Redo resyncs PBR material sliders cleanly
+  elementsById.get("matMetallic").value = "0.95";
+  elementsById.get("matRoughness").value = "0.10";
+  elementsById.get("btnApplyMaterial").click();
+  assert.equal(elementsById.get("matMetallicVal").textContent, "0.95");
+  elementsById.get("btnHeaderUndo").click();
+  assert.equal(elementsById.get("matMetallicVal").textContent, "0.32");
+});
+
+test("web OBJ Batch Utility computes real SHA-256 fingerprint and geometry bounds", async () => {
+  const { elementsById } = createStudioHarness();
+  elementsById.get("btnBatchGenCube").click();
+  await new Promise((r) => setImmediate(r));
+  const report = JSON.parse(elementsById.get("batchReportOutput").textContent);
+  assert.equal(report.vertices, 24);
+  assert.equal(report.faces, 12);
+  assert.equal(report.triangles_after_fan, 12);
+  assert.match(report.source_sha256, /^[0-9a-f]{64}$/, "must compute real 64-hex SHA-256 digest");
+  assert.equal(elementsById.get("btnBatchExport").disabled, false);
+  assert.equal(elementsById.get("btnBatchReportDownload").disabled, false);
 });
 
 test("strike-app.json and release-windows.yml match PWDS Strike Suite release contracts", () => {

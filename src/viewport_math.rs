@@ -99,6 +99,7 @@ pub struct OrbitCamera {
     pub show_grid: bool,
     pub show_axes: bool,
     pub show_bounds: bool,
+    pub active_preset: Option<CameraPreset>,
 }
 
 impl Default for OrbitCamera {
@@ -114,6 +115,7 @@ impl Default for OrbitCamera {
             show_grid: true,
             show_axes: true,
             show_bounds: true,
+            active_preset: Some(CameraPreset::StudioThreeQuarter),
         }
     }
 }
@@ -128,6 +130,7 @@ pub struct ProjectedPoint {
 
 impl OrbitCamera {
     pub fn apply_preset(&mut self, preset: CameraPreset) {
+        self.active_preset = Some(preset);
         match preset {
             CameraPreset::StudioThreeQuarter => {
                 self.yaw_deg = 38.0;
@@ -174,9 +177,11 @@ impl OrbitCamera {
     pub fn orbit(&mut self, delta_px_x: f64, delta_px_y: f64) {
         self.yaw_deg = (self.yaw_deg - delta_px_x * 0.42).rem_euclid(360.0);
         self.pitch_deg = (self.pitch_deg + delta_px_y * 0.36).clamp(-89.0, 89.0);
+        self.active_preset = None;
     }
 
     pub fn pan(&mut self, delta_px_x: f64, delta_px_y: f64, viewport_height: f64) {
+        self.active_preset = None;
         let (right, up, _) = self.basis();
         let world_per_pixel = (2.0 * self.distance * (self.fov_deg.to_radians() * 0.5).tan())
             / viewport_height.max(64.0);

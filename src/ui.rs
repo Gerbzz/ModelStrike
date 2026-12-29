@@ -1,6 +1,7 @@
 use crate::editor::Document;
 use crate::mesh::{create_cube, transform_obj};
 use crate::project::{TransformProject, load_project_recoverable, new_project, save_project};
+use crate::ui::theme::StudioIcon;
 use crate::viewport_math::OrbitCamera;
 use crate::{PropReport, inspect_obj, write_new_report};
 use eframe::egui;
@@ -13,9 +14,13 @@ pub mod viewport;
 pub struct ModelStrikeApp {
     mesh_panel: mesh::MeshPanel,
     mesh_mode: bool,
+    theme_applied: bool,
+    high_contrast: bool,
     brand_icon: Option<egui::TextureHandle>,
     show_shortcuts: bool,
+    obj_source_doc: Option<Document>,
     obj_preview_doc: Option<Document>,
+    preview_transform_key: ([f64; 3], f64),
     obj_camera: OrbitCamera,
     pub source: Option<PathBuf>,
     pub report: Option<PropReport>,
@@ -47,9 +52,13 @@ impl Default for ModelStrikeApp {
         Self {
             mesh_panel: mesh::MeshPanel::default(),
             mesh_mode: true,
+            theme_applied: false,
+            high_contrast: false,
             brand_icon: None,
             show_shortcuts: false,
+            obj_source_doc: None,
             obj_preview_doc: None,
+            preview_transform_key: ([0.0; 3], 1.0),
             obj_camera: OrbitCamera::default(),
             source: None,
             report: None,
@@ -77,6 +86,19 @@ impl ModelStrikeApp {
         self.mesh_panel.open_document(path)
     }
 
+    pub fn load_showcase(&mut self) -> Result<(), String> {
+        self.mesh_mode = true;
+        self.mesh_panel.load_showcase()
+    }
+
+    pub fn set_mesh_mode(&mut self, mesh_mode: bool) {
+        self.mesh_mode = mesh_mode;
+    }
+
+    pub fn set_show_shortcuts(&mut self, show: bool) {
+        self.show_shortcuts = show;
+    }
+
     pub fn select_mesh_vertex(&mut self, id: u64) -> Result<(), String> {
         self.mesh_panel.select_vertex(id)
     }
@@ -85,17 +107,32 @@ impl ModelStrikeApp {
         self.mesh_panel.select_face(id)
     }
 
+    pub fn preview_bounds(&self) -> Option<([f64; 3], [f64; 3])> {
+        self.obj_preview_doc.as_ref().and_then(Document::bounds)
+    }
+
     fn has_unsaved_controls(&self) -> bool {
         self.source.is_some() && (self.translation, self.scale) != self.saved_controls
     }
 
-    fn refresh_obj_preview(&mut self, path: &Path) {
-        self.obj_preview_doc = Document::import_model(path, 1.0).ok().map(|(doc, _)| {
-            if let Some((min, max)) = doc.bounds() {
+    pub fn sync_obj_preview(&mut self, reframe: bool) {
+        let Some(source_doc) = &self.obj_source_doc else {
+            self.obj_preview_doc = None;
+            return;
+        };
+        let transformed = source_doc.transformed_preview(self.translation, self.scale);
+        if reframe {
+            if let Some((min, max)) = transformed.bounds() {
                 self.obj_camera.frame_bounds(min, max);
             }
-            doc
-        });
+        }
+        self.obj_preview_doc = Some(transformed);
+        self.preview_transform_key = (self.translation, self.scale);
+    }
+
+    fn refresh_obj_preview(&mut self, path: &Path) {
+        self.obj_source_doc = Document::import_model(path, 1.0).ok().map(|(doc, _)| doc);
+        self.sync_obj_preview(true);
     }
 
     pub fn open_obj(&mut self, path: &Path) -> Result<(), String> {
@@ -174,10 +211,14 @@ impl ModelStrikeApp {
     fn open_transform_project_unchecked(&mut self, path: &Path) -> Result<(), String> {
         match load_project_recoverable(path) {
             Ok((project, source, warning)) => {
+                self.translation = project.translation;
+                self.scale = project.scale;
+                self.saved_controls = (self.translation, self.scale);
                 self.report = inspect_obj(&source).ok();
                 if self.report.is_some() {
                     self.refresh_obj_preview(&source);
                 } else {
+                    self.obj_source_doc = None;
                     self.obj_preview_doc = None;
                 }
                 self.source = Some(source.clone());
@@ -185,9 +226,6 @@ impl ModelStrikeApp {
                 self.loaded_project = Some(project.clone());
                 self.loaded_project_path = Some(path.to_path_buf());
                 self.source_warning = warning;
-                self.translation = project.translation;
-                self.scale = project.scale;
-                self.saved_controls = (self.translation, self.scale);
                 self.project_path = path.display().to_string();
                 self.transform_path = source
                     .with_file_name(format!(
@@ -335,8 +373,8 @@ impl ModelStrikeApp {
             .frame(
                 egui::Frame::none()
                     .fill(theme::BG_CHROME)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
-                    .inner_margin(egui::Margin::symmetric(14.0, 8.0)),
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+                    .inner_margin(egui::Margin::symmetric(14.0, 7.0)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -347,14 +385,14 @@ impl ModelStrikeApp {
                     ui.label(
                         egui::RichText::new("ModelStrike")
                             .strong()
-                            .size(16.0)
+                            .size(15.5)
                             .color(theme::TEXT_PRIMARY),
                     );
-                    theme::pill_badge(
-                        ui,
-                        "PWDS Strike 3D",
-                        theme::ACCENT_HOVER,
-                        theme::ACCENT_SOFT_BG,
+                    ui.label(
+                        egui::RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
+                            .monospace()
+                            .size(11.0)
+                            .color(theme::TEXT_MUTED),
                     );
                     ui.add_space(6.0);
                     ui.separator();
@@ -364,45 +402,98 @@ impl ModelStrikeApp {
                     ui.selectable_value(&mut self.mesh_mode, false, "OBJ Batch Utility");
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .button("? Shortcuts")
-                            .on_hover_text("View studio keyboard & mouse controls (F1)")
-                            .clicked()
+                        if theme::icon_button(
+                            ui,
+                            StudioIcon::Keyboard,
+                            Some("Shortcuts"),
+                            true,
+                            "View studio keyboard & mouse controls (F1 / ?)",
+                        )
+                        .clicked()
                         {
                             self.show_shortcuts = !self.show_shortcuts;
                         }
+
+                        if ui
+                            .selectable_label(
+                                self.high_contrast,
+                                egui::RichText::new("HC").monospace().size(11.0),
+                            )
+                            .on_hover_text("Toggle high-contrast studio borders and text")
+                            .clicked()
+                        {
+                            self.high_contrast = !self.high_contrast;
+                            theme::apply_studio_theme(ctx, self.high_contrast);
+                        }
+
                         if self.mesh_mode {
-                            if ui
-                                .add_enabled(self.mesh_panel.can_redo(), egui::Button::new("↷"))
-                                .on_hover_text("Redo (Ctrl+Y)")
-                                .clicked()
+                            if theme::icon_button(
+                                ui,
+                                StudioIcon::Redo,
+                                None,
+                                self.mesh_panel.can_redo(),
+                                "Redo (Ctrl+Y / Ctrl+Shift+Z)",
+                            )
+                            .clicked()
                             {
                                 self.mesh_panel.trigger_redo();
                             }
-                            if ui
-                                .add_enabled(self.mesh_panel.can_undo(), egui::Button::new("↶"))
-                                .on_hover_text("Undo (Ctrl+Z)")
-                                .clicked()
+                            if theme::icon_button(
+                                ui,
+                                StudioIcon::Undo,
+                                None,
+                                self.mesh_panel.can_undo(),
+                                "Undo (Ctrl+Z)",
+                            )
+                            .clicked()
                             {
                                 self.mesh_panel.trigger_undo();
                             }
                             ui.separator();
                             let doc_name = self.mesh_panel.active_title();
-                            let badge_text = if self.mesh_panel.dirty() {
-                                format!("{doc_name}  ●")
-                            } else {
-                                doc_name
-                            };
-                            theme::pill_badge(
-                                ui,
-                                &badge_text,
-                                if self.mesh_panel.dirty() {
-                                    theme::STATUS_WARN
-                                } else {
-                                    theme::TEXT_SECONDARY
-                                },
-                                theme::BG_ELEVATED,
-                            );
+                            let is_dirty = self.mesh_panel.dirty();
+                            let has_doc = self.mesh_panel.has_document();
+                            egui::Frame::none()
+                                .fill(theme::BG_PANEL)
+                                .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+                                .rounding(egui::Rounding::same(99.0))
+                                .inner_margin(egui::Margin::symmetric(9.0, 3.0))
+                                .show(ui, |ui| {
+                                    ui.with_layout(
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            let dot_col = if !has_doc {
+                                                theme::TEXT_MUTED
+                                            } else if is_dirty {
+                                                theme::STATUS_WARN
+                                            } else {
+                                                theme::STATUS_OK
+                                            };
+                                            theme::status_dot(ui, dot_col);
+                                            ui.label(
+                                                egui::RichText::new(doc_name)
+                                                    .monospace()
+                                                    .size(11.5)
+                                                    .color(theme::TEXT_PRIMARY),
+                                            );
+                                            if has_doc {
+                                                ui.label(
+                                                    egui::RichText::new(if is_dirty {
+                                                        "Unsaved"
+                                                    } else {
+                                                        "Saved"
+                                                    })
+                                                    .size(11.0)
+                                                    .color(if is_dirty {
+                                                        theme::STATUS_WARN
+                                                    } else {
+                                                        theme::STATUS_OK
+                                                    }),
+                                                );
+                                            }
+                                        },
+                                    );
+                                });
                         }
                     });
                 });
@@ -410,192 +501,399 @@ impl ModelStrikeApp {
     }
 
     fn show_obj_utility(&mut self, ctx: &egui::Context) {
+        // Drag-and-drop support in OBJ Batch Utility
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect()
+        });
+        if let Some(first) = dropped.first() {
+            let ext = first
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if ext == "obj" {
+                let _ = self.open_obj(first);
+            } else if ext == "json" {
+                let _ = self.open_transform_project(first);
+            } else {
+                self.error = Some(format!(
+                    "Drop an .obj prop source or .json transform project (got {}).",
+                    first.display()
+                ));
+            }
+        }
+
+        // Camera hotkeys work in OBJ Batch Utility viewport too!
+        let preview_bounds = self.preview_bounds();
+        viewport::handle_viewport_camera_hotkeys(ctx, &mut self.obj_camera, preview_bounds);
+
+        // Bottom Telemetry Status Bar (consistent with 3D Mesh Studio; reserved before CentralPanel!)
+        egui::TopBottomPanel::bottom("obj_status_bar")
+            .frame(
+                egui::Frame::none()
+                    .fill(theme::BG_CHROME)
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+                    .inner_margin(egui::Margin::symmetric(14.0, 5.0)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let (dot_col, msg) = if let Some(err) = &self.error {
+                        (theme::STATUS_ERR, format!("Error: {err}"))
+                    } else if let Some(warn) = &self.source_warning {
+                        (theme::STATUS_WARN, format!("Warning: {warn}"))
+                    } else if let Some(st) = &self.status {
+                        (theme::STATUS_OK, st.clone())
+                    } else {
+                        (
+                            theme::TEXT_MUTED,
+                            "Open a Wavefront OBJ or generate a reference cube to inspect and transform."
+                                .into(),
+                        )
+                    };
+                    theme::status_dot(ui, dot_col);
+                    ui.label(
+                        egui::RichText::new(msg)
+                            .size(12.0)
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new("SHA-256 Bound  ·  Non-Destructive OBJ Transform")
+                                .monospace()
+                                .size(11.0)
+                                .color(theme::TEXT_MUTED),
+                        );
+                    });
+                });
+            });
+
         egui::SidePanel::left("obj_utility_controls")
-            .default_width(430.0)
-            .width_range(340.0..=580.0)
+            .default_width(410.0)
+            .width_range(330.0..=520.0)
             .resizable(true)
             .frame(
                 egui::Frame::none()
                     .fill(theme::BG_PANEL)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
                     .inner_margin(egui::Margin::same(12.0)),
             )
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new("Non-Destructive OBJ Inspector & Transform")
-                            .strong()
-                            .size(15.0)
-                            .color(theme::TEXT_PRIMARY),
-                    );
-                    ui.small(
-                        "Inspects Wavefront OBJ prop geometry with SHA-256 source binding and writes transformed copies without altering source bytes.",
-                    );
-                    ui.add_space(8.0);
-
-                    theme::studio_card(ui, "1. Source OBJ or Reference Cube", |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            if theme::primary_button(ui, "Open Source OBJ…", true).clicked() {
-                                if let Some(path) = rfd::FileDialog::new()
-                                    .add_filter("Wavefront OBJ", &["obj"])
-                                    .pick_file()
-                                {
-                                    let _ = self.open_obj(&path);
-                                }
-                            }
-                            if ui.button("Open Transform Project…").clicked() {
-                                if let Some(path) = rfd::FileDialog::new()
-                                    .add_filter("Transform project", &["json"])
-                                    .pick_file()
-                                {
-                                    let _ = self.open_transform_project(&path);
-                                }
-                            }
-                        });
-                        ui.separator();
-                        ui.small("Generate UV + flat-normal reference cube");
-                        ui.horizontal(|ui| {
-                            ui.label("Edge");
-                            ui.add(
-                                egui::DragValue::new(&mut self.cube_edge)
-                                    .speed(1.0)
-                                    .range(0.01..=100_000.0),
-                            );
-                            if ui.button("Browse…").clicked() {
-                                if let Some(p) = rfd::FileDialog::new()
-                                    .add_filter("Wavefront OBJ", &["obj"])
-                                    .set_file_name("reference-cube.obj")
-                                    .save_file()
-                                {
-                                    self.cube_path = p.display().to_string();
-                                }
-                            }
-                        });
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.cube_path)
-                                .hint_text("Output path for new reference cube .obj…"),
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.set_max_width(ui.available_width());
+                        ui.label(
+                            egui::RichText::new("Non-Destructive OBJ Inspector & Transform")
+                                .strong()
+                                .size(15.0)
+                                .color(theme::TEXT_PRIMARY),
                         );
-                        if ui.button("Generate Reference Cube").clicked() {
-                            let _ = self.create_primitive();
-                        }
-                    });
-
-                    if let Some(error) = &self.error {
-                        ui.add_space(6.0);
-                        ui.colored_label(theme::STATUS_ERR, format!("Error: {error}"));
-                    }
-                    if let Some(warning) = &self.source_warning {
-                        ui.add_space(6.0);
-                        ui.colored_label(theme::STATUS_WARN, format!("Warning: {warning}"));
-                    }
-                    if let Some(status) = &self.status {
-                        ui.add_space(6.0);
-                        ui.colored_label(theme::STATUS_OK, status);
-                    }
-
-                    if let Some(report) = &self.report {
+                        ui.label(
+                            egui::RichText::new(
+                                "Inspects Wavefront OBJ prop geometry with SHA-256 source binding and writes transformed copies without altering source bytes.",
+                            )
+                            .size(12.0)
+                            .color(theme::TEXT_SECONDARY),
+                        );
                         ui.add_space(8.0);
-                        theme::studio_card(ui, "2. Geometry & Fingerprint Audit", |ui| {
-                            if let Some(source) = &self.source {
-                                ui.monospace(source.display().to_string());
-                            }
+
+                        let has_source = self.source.is_some();
+                        theme::studio_card(ui, "Source OBJ & Reference Cube", |ui| {
                             ui.horizontal_wrapped(|ui| {
-                                theme::pill_badge(
-                                    ui,
-                                    &format!("{} vertices", report.vertices),
-                                    theme::TEXT_PRIMARY,
-                                    theme::BG_PANEL,
-                                );
-                                theme::pill_badge(
-                                    ui,
-                                    &format!("{} faces", report.faces),
-                                    theme::TEXT_PRIMARY,
-                                    theme::BG_PANEL,
-                                );
-                                theme::pill_badge(
-                                    ui,
-                                    &format!("{} tris", report.triangles_after_fan),
-                                    theme::ACCENT_HOVER,
-                                    theme::ACCENT_SOFT_BG,
-                                );
-                            });
-                            let sha_short =
-                                &report.source_sha256[..16.min(report.source_sha256.len())];
-                            ui.small(format!("SHA-256: {sha_short}…"))
-                                .on_hover_text(&report.source_sha256);
-                            for axis in 0..3 {
-                                ui.monospace(format!(
-                                    "{}: {:.3} … {:.3}",
-                                    ["X", "Y", "Z"][axis],
-                                    report.bounds_min[axis],
-                                    report.bounds_max[axis]
-                                ));
-                            }
-                            for warning in &report.warnings {
-                                ui.colored_label(theme::STATUS_WARN, format!("• {warning}"));
-                            }
-                        });
-                    }
-
-                    if self.source.is_some() {
-                        ui.add_space(8.0);
-                        let mut run_transform = false;
-                        let mut run_save_proj = false;
-                        let mut run_save_rep = false;
-                        theme::studio_card(ui, "3. Transform & Non-Clobber Outputs", |ui| {
-                            if self.report.is_none() {
-                                ui.colored_label(
-                                    theme::STATUS_WARN,
-                                    "Saved controls remain editable while source OBJ is unavailable.",
-                                );
-                            }
-                            for axis in 0..3 {
-                                theme::axis_input(ui, axis, &mut self.translation[axis], 0.25, "");
-                            }
-                            ui.horizontal(|ui| {
-                                ui.label("Uniform scale");
-                                ui.add(
-                                    egui::DragValue::new(&mut self.scale)
-                                        .speed(0.05)
-                                        .range(0.001..=10_000.0),
-                                );
+                                let open_clicked = if has_source {
+                                    theme::action_button(ui, "Open Source OBJ…", true).clicked()
+                                } else {
+                                    theme::primary_button(ui, "Open Source OBJ…", true).clicked()
+                                };
+                                if open_clicked {
+                                    if let Some(path) = rfd::FileDialog::new()
+                                        .add_filter("Wavefront OBJ", &["obj"])
+                                        .pick_file()
+                                    {
+                                        let _ = self.open_obj(&path);
+                                    }
+                                }
+                                if ui.button("Open Transform Project…").clicked() {
+                                    if let Some(path) = rfd::FileDialog::new()
+                                        .add_filter("Transform project", &["json"])
+                                        .pick_file()
+                                    {
+                                        let _ = self.open_transform_project(&path);
+                                    }
+                                }
                             });
                             ui.separator();
-                            ui.small("Transformed OBJ destination");
-                            ui.text_edit_singleline(&mut self.transform_path);
-                            if theme::primary_button(
-                                ui,
-                                "Write Transformed OBJ",
-                                self.source_warning.is_none(),
-                            )
-                            .clicked()
-                            {
-                                run_transform = true;
-                            }
-                            ui.add_space(4.0);
-                            ui.small("Transform project (.json)");
-                            ui.text_edit_singleline(&mut self.project_path);
-                            if ui.button("Save Transform Project").clicked() {
-                                run_save_proj = true;
-                            }
-                            ui.add_space(4.0);
-                            ui.small("Inspection report (.json)");
-                            ui.text_edit_singleline(&mut self.report_path);
-                            if ui.button("Save Inspection Report").clicked() {
-                                run_save_rep = true;
+                            ui.label(
+                                egui::RichText::new("Generate UV + flat-normal reference cube")
+                                    .size(11.5)
+                                    .color(theme::TEXT_SECONDARY),
+                            );
+                            ui.horizontal(|ui| {
+                                ui.label("Edge");
+                                ui.add(
+                                    egui::DragValue::new(&mut self.cube_edge)
+                                        .speed(1.0)
+                                        .range(0.01..=100_000.0),
+                                );
+                                if ui.button("Browse…").clicked() {
+                                    if let Some(p) = rfd::FileDialog::new()
+                                        .add_filter("Wavefront OBJ", &["obj"])
+                                        .set_file_name("reference-cube.obj")
+                                        .save_file()
+                                    {
+                                        self.cube_path = p.display().to_string();
+                                    }
+                                }
+                            });
+                            let cube_w = (ui.available_width() - 4.0).max(120.0);
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.cube_path)
+                                    .desired_width(cube_w)
+                                    .hint_text("Output path for new reference cube .obj…"),
+                            );
+                            if ui.button("Generate Reference Cube").clicked() {
+                                let _ = self.create_primitive();
                             }
                         });
-                        if run_transform {
-                            let _ = self.transform();
+
+                        if let Some(error) = &self.error {
+                            ui.add_space(6.0);
+                            ui.colored_label(theme::STATUS_ERR, format!("Error: {error}"));
                         }
-                        if run_save_proj {
-                            let _ = self.save_transform_project();
+                        if let Some(warning) = &self.source_warning {
+                            ui.add_space(6.0);
+                            ui.colored_label(theme::STATUS_WARN, format!("Warning: {warning}"));
                         }
-                        if run_save_rep {
-                            let _ = self.save_inspection();
+
+                        if let Some(report) = &self.report {
+                            ui.add_space(8.0);
+                            theme::studio_card(ui, "Geometry & Fingerprint Audit", |ui| {
+                                if let Some(source) = &self.source {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(source.display().to_string())
+                                                .monospace()
+                                                .size(11.5)
+                                                .color(theme::TEXT_SECONDARY),
+                                        )
+                                        .wrap(),
+                                    );
+                                }
+                                ui.horizontal_wrapped(|ui| {
+                                    theme::pill_badge(
+                                        ui,
+                                        &format!("{} vertices", report.vertices),
+                                        theme::TEXT_PRIMARY,
+                                        theme::BG_PANEL,
+                                    );
+                                    theme::pill_badge(
+                                        ui,
+                                        &format!("{} faces", report.faces),
+                                        theme::TEXT_PRIMARY,
+                                        theme::BG_PANEL,
+                                    );
+                                    theme::pill_badge(
+                                        ui,
+                                        &format!("{} tris", report.triangles_after_fan),
+                                        theme::ACCENT_COBALT,
+                                        theme::SELECTION_BG,
+                                    );
+                                });
+                                let sha_short =
+                                    &report.source_sha256[..16.min(report.source_sha256.len())];
+                                ui.label(
+                                    egui::RichText::new(format!("SHA-256: {sha_short}…"))
+                                        .monospace()
+                                        .size(11.5)
+                                        .color(theme::TEXT_SECONDARY),
+                                )
+                                .on_hover_text(&report.source_sha256);
+                                for axis in 0..3 {
+                                    ui.monospace(format!(
+                                        "{}: {:.3} … {:.3}",
+                                        ["X", "Y", "Z"][axis],
+                                        report.bounds_min[axis],
+                                        report.bounds_max[axis]
+                                    ));
+                                }
+                                for warning in &report.warnings {
+                                    ui.colored_label(
+                                        theme::STATUS_WARN,
+                                        format!("Warning: {warning}"),
+                                    );
+                                }
+                            });
                         }
-                    }
-                });
+
+                        if self.source.is_some() {
+                            ui.add_space(8.0);
+                            let mut run_transform = false;
+                            let mut run_save_proj = false;
+                            let mut run_save_rep = false;
+                            let mut transform_changed = false;
+                            let can_save_report = self.report.is_some();
+                            let live_preview_bounds = self.preview_bounds();
+
+                            theme::studio_card(ui, "Transform & Non-Clobber Outputs", |ui| {
+                                if self.report.is_none() {
+                                    ui.colored_label(
+                                        theme::STATUS_WARN,
+                                        "Saved controls remain editable while source OBJ is unavailable.",
+                                    );
+                                }
+                                for axis in 0..3 {
+                                    if theme::axis_input(
+                                        ui,
+                                        axis,
+                                        &mut self.translation[axis],
+                                        0.25,
+                                        "",
+                                    ) {
+                                        transform_changed = true;
+                                    }
+                                }
+                                ui.horizontal(|ui| {
+                                    ui.label("Uniform scale");
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut self.scale)
+                                                .speed(0.05)
+                                                .range(0.001..=10_000.0),
+                                        )
+                                        .changed()
+                                    {
+                                        transform_changed = true;
+                                    }
+                                });
+                                if let Some((pmin, pmax)) = live_preview_bounds {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(format!(
+                                                "Live preview bounds: X [{:.2}..{:.2}] Y [{:.2}..{:.2}] Z [{:.2}..{:.2}]",
+                                                pmin[0], pmax[0], pmin[1], pmax[1], pmin[2], pmax[2]
+                                            ))
+                                            .monospace()
+                                            .size(11.0)
+                                            .color(theme::TEXT_MUTED),
+                                        )
+                                        .wrap(),
+                                    );
+                                }
+                                ui.separator();
+
+                                let field_w = (ui.available_width() - 92.0).clamp(120.0, 290.0);
+                                ui.label(
+                                    egui::RichText::new("Transformed OBJ destination")
+                                        .size(11.5)
+                                        .color(theme::TEXT_SECONDARY),
+                                );
+                                ui.horizontal(|ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.transform_path)
+                                            .desired_width(field_w),
+                                    );
+                                    if ui.button("Browse…").clicked() {
+                                        if let Some(p) = rfd::FileDialog::new()
+                                            .add_filter("Wavefront OBJ", &["obj"])
+                                            .set_file_name("transformed.obj")
+                                            .save_file()
+                                        {
+                                            self.transform_path = p.display().to_string();
+                                        }
+                                    }
+                                });
+                                if theme::primary_button(
+                                    ui,
+                                    "Write Transformed OBJ",
+                                    self.source_warning.is_none(),
+                                )
+                                .clicked()
+                                {
+                                    run_transform = true;
+                                }
+
+                                ui.add_space(5.0);
+                                ui.label(
+                                    egui::RichText::new("Transform project (.json)")
+                                        .size(11.5)
+                                        .color(theme::TEXT_SECONDARY),
+                                );
+                                ui.horizontal(|ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.project_path)
+                                            .desired_width(field_w),
+                                    );
+                                    if ui.button("Browse…").clicked() {
+                                        if let Some(p) = rfd::FileDialog::new()
+                                            .add_filter("Transform project", &["json"])
+                                            .set_file_name("prop.modelstrike-project.json")
+                                            .save_file()
+                                        {
+                                            self.project_path = p.display().to_string();
+                                        }
+                                    }
+                                });
+                                if theme::action_button(ui, "Save Transform Project", true)
+                                    .clicked()
+                                {
+                                    run_save_proj = true;
+                                }
+
+                                ui.add_space(5.0);
+                                ui.label(
+                                    egui::RichText::new("Inspection report (.json)")
+                                        .size(11.5)
+                                        .color(theme::TEXT_SECONDARY),
+                                );
+                                ui.horizontal(|ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.report_path)
+                                            .desired_width(field_w),
+                                    );
+                                    if ui.button("Browse…").clicked() {
+                                        if let Some(p) = rfd::FileDialog::new()
+                                            .add_filter("Inspection report", &["json"])
+                                            .set_file_name("prop.modelstrike.json")
+                                            .save_file()
+                                        {
+                                            self.report_path = p.display().to_string();
+                                        }
+                                    }
+                                });
+                                let rep_btn = ui.add_enabled(
+                                    can_save_report,
+                                    egui::Button::new("Save Inspection Report"),
+                                );
+                                if rep_btn
+                                    .on_disabled_hover_text(
+                                        "Unavailable until the source OBJ passes geometry inspection.",
+                                    )
+                                    .clicked()
+                                {
+                                    run_save_rep = true;
+                                }
+                            });
+
+                            if transform_changed
+                                || self.preview_transform_key != (self.translation, self.scale)
+                            {
+                                self.sync_obj_preview(false);
+                            }
+                            if run_transform {
+                                let _ = self.transform();
+                            }
+                            if run_save_proj {
+                                let _ = self.save_transform_project();
+                            }
+                            if run_save_rep {
+                                let _ = self.save_inspection();
+                            }
+                        }
+                    });
             });
 
         egui::CentralPanel::default()
@@ -616,20 +914,23 @@ impl ModelStrikeApp {
             });
 
         if self.pending_open.is_some() {
+            let clicked_scrim = theme::modal_backdrop(ctx, "unsaved_transform_scrim");
+            let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
             let mut discard = false;
-            let mut cancel = false;
+            let mut cancel = clicked_scrim || esc_pressed;
             egui::Window::new("Unsaved transform controls")
                 .collapsible(false)
                 .resizable(false)
+                .order(egui::Order::Foreground)
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .show(ctx, |ui| {
                     ui.label(
                         "Save the current transform project or discard control changes before opening another file.",
                     );
-                    ui.add_space(6.0);
+                    ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         discard = theme::primary_button(ui, "Discard & continue", true).clicked();
-                        cancel = ui.button("Cancel").clicked();
+                        cancel |= ui.button("Cancel").clicked();
                     });
                 });
             if cancel {
@@ -647,11 +948,18 @@ impl ModelStrikeApp {
         if !self.show_shortcuts {
             return;
         }
+        let clicked_scrim = theme::modal_backdrop(ctx, "shortcuts_modal_scrim");
+        let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        if clicked_scrim || esc_pressed {
+            self.show_shortcuts = false;
+            return;
+        }
         let mut open = self.show_shortcuts;
         egui::Window::new("ModelStrike Studio Shortcuts")
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
+            .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
                 egui::Grid::new("shortcuts_grid")
@@ -659,9 +967,9 @@ impl ModelStrikeApp {
                     .spacing([18.0, 6.0])
                     .show(ui, |ui| {
                         for (key, desc) in [
-                            ("Left-Drag", "Orbit 3D studio camera"),
-                            ("Right / Shift-Drag", "Pan camera target"),
-                            ("Scroll Wheel", "Zoom camera in / out"),
+                            ("Left-Drag / Arrows", "Orbit 3D studio camera (both tabs)"),
+                            ("Right / Shift-Drag / Shift+Arrows", "Pan camera target"),
+                            ("Scroll Wheel / + / -", "Zoom camera in / out"),
                             ("F", "Frame active prop bounds"),
                             ("V / T", "Switch Vertex / Triangle Face mode"),
                             ("Z", "Cycle shading (Lit+Wire / Lit / Clay / Wire)"),
@@ -673,9 +981,14 @@ impl ModelStrikeApp {
                                 "New cube / Open .mstrike / Import OBJ·GLB",
                             ),
                             ("Ctrl+S", "Save active .mstrike archive"),
-                            ("Ctrl+Z / Ctrl+Y", "Undo / Redo (100-step history)"),
+                            (
+                                "Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z",
+                                "Undo / Redo (100-step history)",
+                            ),
+                            ("F1 / ?", "Toggle Shortcuts reference"),
+                            ("Esc", "Dismiss active modal dialog"),
                         ] {
-                            ui.monospace(egui::RichText::new(key).color(theme::ACCENT_HOVER));
+                            ui.monospace(egui::RichText::new(key).color(theme::ACCENT_TEXT));
                             ui.label(desc);
                             ui.end_row();
                         }
@@ -683,11 +996,11 @@ impl ModelStrikeApp {
             });
         self.show_shortcuts = open;
     }
-}
-
-impl eframe::App for ModelStrikeApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        theme::apply_studio_theme(ctx);
+    pub fn render_ui(&mut self, ctx: &egui::Context) {
+        if !self.theme_applied {
+            theme::apply_studio_theme(ctx, self.high_contrast);
+            self.theme_applied = true;
+        }
         self.show_top_studio_bar(ctx);
         self.show_shortcuts_window(ctx);
 
@@ -696,6 +1009,16 @@ impl eframe::App for ModelStrikeApp {
         } else {
             self.show_obj_utility(ctx);
         }
+    }
+
+    pub fn is_shortcuts_open(&self) -> bool {
+        self.show_shortcuts
+    }
+}
+
+impl eframe::App for ModelStrikeApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.render_ui(ctx);
     }
 }
 
@@ -715,6 +1038,10 @@ mod tests {
         assert_eq!(app.report.as_ref().unwrap().faces, 12);
         app.translation = [10.0, 0.0, 0.0];
         app.scale = 1.25;
+        app.sync_obj_preview(false);
+        let (pmin, pmax) = app.preview_bounds().unwrap();
+        assert!((pmin[0] - 8.75).abs() < 1e-6);
+        assert!((pmax[0] - 11.25).abs() < 1e-6);
         app.save_transform_project().unwrap();
         let project_path = app.project_path.clone();
         app.translation = [0.0; 3];

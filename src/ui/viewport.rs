@@ -1,6 +1,7 @@
 //! Interactive 3D studio viewport for ModelStrike (orbit/pan/zoom camera,
 //! perspective reference grid, depth-sorted 3-point PBR shading, XYZ gizmo,
-//! bounding-box overlay, and vertex/face picking).
+//! bounding-box overlay, Source 2 Hammer-unit calibrated scale datum bar,
+//! and vertex/face picking).
 
 use crate::editor::Document;
 use crate::ui::theme;
@@ -46,6 +47,84 @@ struct DrawTri {
     centroid: [f64; 3],
 }
 
+/// Shared keyboard navigation & view shortcuts for both 3D Mesh Studio and OBJ Batch Utility.
+pub fn handle_viewport_camera_hotkeys(
+    ctx: &egui::Context,
+    camera: &mut OrbitCamera,
+    bounds: Option<([f64; 3], [f64; 3])>,
+) {
+    if ctx.wants_keyboard_input() {
+        return;
+    }
+    ctx.input(|i| {
+        if i.modifiers.command || i.modifiers.alt {
+            return;
+        }
+        if i.key_pressed(egui::Key::Z) {
+            camera.shading = camera.shading.next();
+        }
+        if i.key_pressed(egui::Key::G) {
+            camera.show_grid = !camera.show_grid;
+        }
+        if i.key_pressed(egui::Key::F) {
+            if let Some((min, max)) = bounds {
+                camera.frame_bounds(min, max);
+            }
+        }
+        if i.key_pressed(egui::Key::Num1) {
+            camera.apply_preset(CameraPreset::Front);
+        }
+        if i.key_pressed(egui::Key::Num3) {
+            camera.apply_preset(CameraPreset::Right);
+        }
+        if i.key_pressed(egui::Key::Num7) {
+            camera.apply_preset(CameraPreset::Top);
+        }
+        if i.key_pressed(egui::Key::Num0) {
+            camera.apply_preset(CameraPreset::StudioThreeQuarter);
+        }
+        if i.key_pressed(egui::Key::Num5) {
+            camera.projection = camera.projection.toggle();
+        }
+        // Keyboard orbit / pan / zoom for keyboard-first workflows
+        let step_px = if i.modifiers.shift { 28.0 } else { 22.0 };
+        if i.key_pressed(egui::Key::ArrowLeft) {
+            if i.modifiers.shift {
+                camera.pan(-step_px, 0.0, 720.0);
+            } else {
+                camera.orbit(-step_px, 0.0);
+            }
+        }
+        if i.key_pressed(egui::Key::ArrowRight) {
+            if i.modifiers.shift {
+                camera.pan(step_px, 0.0, 720.0);
+            } else {
+                camera.orbit(step_px, 0.0);
+            }
+        }
+        if i.key_pressed(egui::Key::ArrowUp) {
+            if i.modifiers.shift {
+                camera.pan(0.0, -step_px, 720.0);
+            } else {
+                camera.orbit(0.0, -step_px);
+            }
+        }
+        if i.key_pressed(egui::Key::ArrowDown) {
+            if i.modifiers.shift {
+                camera.pan(0.0, step_px, 720.0);
+            } else {
+                camera.orbit(0.0, step_px);
+            }
+        }
+        if i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals) {
+            camera.zoom(0.86);
+        }
+        if i.key_pressed(egui::Key::Minus) {
+            camera.zoom(1.16);
+        }
+    });
+}
+
 pub fn show_studio_viewport(
     ui: &mut egui::Ui,
     camera: &mut OrbitCamera,
@@ -58,19 +137,19 @@ pub fn show_studio_viewport(
     let (rect, response) = ui.allocate_exact_size(available, egui::Sense::click_and_drag());
     let painter = ui.painter_at(rect);
 
-    // 1. Deep optical studio background (`theme::BG_VIEWPORT`)
+    // 1. Deep optical cobalt-slate studio background (`theme::BG_VIEWPORT`)
     painter.rect(
         rect,
         egui::Rounding::same(6.0),
         theme::BG_VIEWPORT,
-        egui::Stroke::new(1.0, theme::BORDER_SUBTLE),
+        egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
     );
 
     let mut event = None;
 
     // 2. Interactive camera navigation (Orbit, Pan, Scroll Zoom)
-    let gizmo_center = egui::pos2(rect.right() - 48.0, rect.top() + 58.0);
-    let gizmo_radius = 34.0_f32;
+    let gizmo_center = egui::pos2(rect.right() - 48.0, rect.top() + 52.0);
+    let gizmo_radius = 32.0_f32;
 
     if response.dragged() {
         let delta = response.drag_delta();
@@ -97,7 +176,6 @@ pub fn show_studio_viewport(
         }
     }
 
-    // Helper mapping viewport-local projected xy to screen `Pos2`
     let to_screen = |xy: [f32; 2]| egui::pos2(rect.left() + xy[0], rect.top() + xy[1]);
     let vw = f64::from(rect.width());
     let vh = f64::from(rect.height());
@@ -172,7 +250,7 @@ pub fn show_studio_viewport(
                 let (base_color, metallic, roughness) = tri
                     .material
                     .and_then(|id| material_map.get(&id).copied())
-                    .unwrap_or(([0.72, 0.75, 0.80, 1.0], 0.12, 0.52));
+                    .unwrap_or(([0.72, 0.76, 0.84, 1.0], 0.14, 0.50));
 
                 let rgba = camera.shade_triangle(normal, centroid, base_color, metallic, roughness);
                 let fill =
@@ -183,7 +261,7 @@ pub fn show_studio_viewport(
                         (base_color[1] * 215.0 + 35.0).clamp(0.0, 255.0) as u8,
                         (base_color[2] * 215.0 + 35.0).clamp(0.0, 255.0) as u8,
                     ),
-                    _ => egui::Color32::from_rgba_unmultiplied(15, 18, 25, 135),
+                    _ => theme::VP_WIRE_DARK,
                 };
 
                 let depth = (q0.depth + q1.depth + q2.depth) / 3.0;
@@ -201,7 +279,6 @@ pub fn show_studio_viewport(
             }
         }
 
-        // Back-to-front painter's sort
         draw_list.sort_by(|a, b| b.depth.total_cmp(&a.depth));
 
         let mut selected_tri_normal: Option<([f64; 3], [f64; 3])> = None;
@@ -217,15 +294,17 @@ pub fn show_studio_viewport(
             }
             if camera.shading.draws_wire() {
                 for (a, b) in [(0, 1), (1, 2), (2, 0)] {
-                    painter
-                        .line_segment([tri.pts[a], tri.pts[b]], egui::Stroke::new(1.0, tri.wire));
+                    painter.line_segment(
+                        [tri.pts[a], tri.pts[b]],
+                        egui::Stroke::new(1.0_f32, tri.wire),
+                    );
                 }
             }
             if is_selected {
                 painter.add(egui::Shape::convex_polygon(
                     tri.pts.to_vec(),
-                    egui::Color32::from_rgba_unmultiplied(249, 115, 22, 86),
-                    egui::Stroke::new(2.0, theme::ACCENT_HOVER),
+                    theme::VP_FACE_SEL_FILL,
+                    egui::Stroke::new(2.0_f32, theme::ACCENT_HOVER),
                 ));
                 selected_tri_normal = Some((tri.centroid, tri.normal));
             }
@@ -245,7 +324,10 @@ pub fn show_studio_viewport(
             ) {
                 let c_pos = to_screen(c_proj.xy);
                 let t_pos = to_screen(t_proj.xy);
-                painter.line_segment([c_pos, t_pos], egui::Stroke::new(2.2, theme::ACCENT_STRIKE));
+                painter.line_segment(
+                    [c_pos, t_pos],
+                    egui::Stroke::new(2.2_f32, theme::ACCENT_STRIKE),
+                );
                 painter.circle_filled(c_pos, 3.0, theme::ACCENT_HOVER);
                 let dir = (t_pos - c_pos).normalized();
                 if dir.length_sq() > 0.2 {
@@ -263,7 +345,7 @@ pub fn show_studio_viewport(
                     egui::Align2::LEFT_BOTTOM,
                     "+N",
                     egui::FontId::monospace(11.0),
-                    theme::ACCENT_HOVER,
+                    theme::ACCENT_TEXT,
                 );
             }
         }
@@ -284,23 +366,15 @@ pub fn show_studio_viewport(
                     }
                     let is_sel = selected_vertex == Some(vertex.id);
                     if is_sel {
-                        painter.circle_filled(
-                            screen_pt,
-                            8.0,
-                            egui::Color32::from_rgba_unmultiplied(249, 115, 22, 70),
-                        );
+                        painter.circle_filled(screen_pt, 8.0, theme::VP_VERTEX_HALO);
                         painter.circle_filled(screen_pt, 4.8, theme::ACCENT_STRIKE);
                         painter.circle_stroke(
                             screen_pt,
                             4.8,
-                            egui::Stroke::new(1.2, egui::Color32::WHITE),
+                            egui::Stroke::new(1.2_f32, theme::TEXT_PRIMARY),
                         );
                     } else if mode == ElementMode::Vertex {
-                        painter.circle_filled(
-                            screen_pt,
-                            2.6,
-                            egui::Color32::from_rgba_unmultiplied(226, 232, 240, 175),
-                        );
+                        painter.circle_filled(screen_pt, 2.6, theme::VP_VERTEX_IDLE);
                     }
 
                     if mode == ElementMode::Vertex {
@@ -340,10 +414,9 @@ pub fn show_studio_viewport(
             camera.apply_preset(preset);
         }
 
-        // 6. Floating Viewport Controls & Telemetry HUD
+        // 6. Floating Viewport Controls, Signature Hammer-Unit Scale Datum Bar & Telemetry HUD
         draw_viewport_hud(ui, rect, camera, doc, mode);
     } else {
-        // Studio Empty State Invitation
         if let Some(preset) =
             draw_orientation_gizmo(&painter, camera, gizmo_center, gizmo_radius, &response)
         {
@@ -379,9 +452,9 @@ fn draw_ground_grid(
 
         if !is_center {
             let stroke = if is_major {
-                egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(64, 74, 96, 115))
+                egui::Stroke::new(1.0_f32, theme::VP_GRID_MAJOR)
             } else {
-                egui::Stroke::new(0.8, egui::Color32::from_rgba_unmultiplied(38, 44, 58, 85))
+                egui::Stroke::new(0.8_f32, theme::VP_GRID_MINOR)
             };
             draw_clipped_3d_line(
                 painter,
@@ -415,35 +488,32 @@ fn draw_origin_axes(
     to_screen: &impl Fn([f32; 2]) -> egui::Pos2,
 ) {
     let span = (camera.distance * 1.4).clamp(1.5, 250.0);
-    // World X axis (Red)
     draw_clipped_3d_line(
         painter,
         camera,
         [-span, 0.0, 0.0],
         [span, 0.0, 0.0],
-        egui::Stroke::new(1.3, theme::AXIS_X.gamma_multiply(0.65)),
+        egui::Stroke::new(1.3_f32, theme::AXIS_X.gamma_multiply(0.68)),
         vw,
         vh,
         to_screen,
     );
-    // World Z axis (Blue)
     draw_clipped_3d_line(
         painter,
         camera,
         [0.0, 0.0, -span],
         [0.0, 0.0, span],
-        egui::Stroke::new(1.3, theme::AXIS_Z.gamma_multiply(0.65)),
+        egui::Stroke::new(1.3_f32, theme::AXIS_Z.gamma_multiply(0.68)),
         vw,
         vh,
         to_screen,
     );
-    // Positive Y vertical origin mast (Green)
     draw_clipped_3d_line(
         painter,
         camera,
         [0.0, 0.0, 0.0],
         [0.0, span * 0.45, 0.0],
-        egui::Stroke::new(1.2, theme::AXIS_Y.gamma_multiply(0.45)),
+        egui::Stroke::new(1.2_f32, theme::AXIS_Y.gamma_multiply(0.50)),
         vw,
         vh,
         to_screen,
@@ -483,7 +553,7 @@ fn draw_bounds_cage(
         (2, 6),
         (3, 7),
     ];
-    let stroke = egui::Stroke::new(0.9, egui::Color32::from_rgba_unmultiplied(249, 115, 22, 72));
+    let stroke = egui::Stroke::new(0.95_f32, theme::VP_BOUNDS_STROKE);
     for (a, b) in edges {
         draw_clipped_3d_line(
             painter, camera, corners[a], corners[b], stroke, vw, vh, to_screen,
@@ -530,15 +600,11 @@ fn draw_orientation_gizmo(
     radius: f32,
     response: &egui::Response,
 ) -> Option<CameraPreset> {
-    painter.circle_filled(
-        center,
-        radius + 4.0,
-        egui::Color32::from_rgba_unmultiplied(17, 19, 24, 210),
-    );
+    painter.circle_filled(center, radius + 4.0, theme::VP_HUD_BG);
     painter.circle_stroke(
         center,
         radius + 4.0,
-        egui::Stroke::new(1.0, theme::BORDER_SUBTLE),
+        egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
     );
 
     let (right, up, forward) = camera.basis();
@@ -562,7 +628,6 @@ fn draw_orientation_gizmo(
         })
         .collect();
 
-    // Sort arms back-to-front (`sz` larger = deeper into screen)
     arms.sort_by(|a, b| b.2.total_cmp(&a.2));
 
     let click = response
@@ -571,14 +636,14 @@ fn draw_orientation_gizmo(
     let mut chosen = None;
 
     for (label, tip, _, color, preset) in arms {
-        painter.line_segment([center, tip], egui::Stroke::new(2.0, color));
+        painter.line_segment([center, tip], egui::Stroke::new(2.0_f32, color));
         painter.circle_filled(tip, 8.0, color);
         painter.text(
             tip,
             egui::Align2::CENTER_CENTER,
             label,
             egui::FontId::proportional(10.5),
-            egui::Color32::from_rgb(12, 14, 19),
+            theme::BG_VIEWPORT,
         );
         if let Some(pos) = click {
             if pos.distance(tip) <= 10.5 {
@@ -596,19 +661,22 @@ fn draw_viewport_hud(
     document: &Document,
     mode: ElementMode,
 ) {
-    // Top-left floating viewport toolbar
+    // Top-left floating viewport toolbar — strictly bounded 108px clear of the top-right XYZ gizmo
+    let max_toolbar_w = (rect.width() - 108.0).max(160.0);
     let toolbar_rect = egui::Rect::from_min_size(
         rect.left_top() + egui::vec2(10.0, 10.0),
-        egui::vec2((rect.width() - 110.0).max(160.0), 32.0),
+        egui::vec2(max_toolbar_w, 78.0),
     );
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(toolbar_rect), |ui| {
-        ui.horizontal(|ui| {
-            egui::Frame::none()
-                .fill(egui::Color32::from_rgba_unmultiplied(17, 19, 24, 228))
-                .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
-                .rounding(egui::Rounding::same(7.0))
-                .inner_margin(egui::Margin::symmetric(8.0, 4.0))
-                .show(ui, |ui| {
+        egui::Frame::none()
+            .fill(theme::VP_HUD_BG)
+            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+            .rounding(egui::Rounding::same(7.0))
+            .inner_margin(egui::Margin::symmetric(8.0, 4.5))
+            .show(ui, |ui| {
+                ui.set_max_width((max_toolbar_w - 18.0).max(140.0));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
                     for preset in [
                         CameraPreset::StudioThreeQuarter,
                         CameraPreset::Front,
@@ -622,8 +690,14 @@ fn draw_viewport_hud(
                             CameraPreset::Top => "Top",
                             CameraPreset::Isometric => "Iso",
                         };
+                        let active = camera.active_preset == Some(preset);
+                        let label = egui::RichText::new(short).size(11.5).color(if active {
+                            theme::TEXT_PRIMARY
+                        } else {
+                            theme::TEXT_SECONDARY
+                        });
                         if ui
-                            .small_button(short)
+                            .selectable_label(active, label)
                             .on_hover_text(format!("Snap camera to {}", preset.label()))
                             .clicked()
                         {
@@ -631,8 +705,14 @@ fn draw_viewport_hud(
                         }
                     }
                     ui.separator();
+                    let proj_btn = egui::RichText::new(camera.projection.label())
+                        .size(11.5)
+                        .color(theme::TEXT_PRIMARY);
                     if ui
-                        .small_button(camera.projection.label())
+                        .selectable_label(
+                            matches!(camera.projection, ProjectionMode::Orthographic),
+                            proj_btn,
+                        )
                         .on_hover_text("Toggle Perspective / Orthographic projection (5)")
                         .clicked()
                     {
@@ -641,13 +721,11 @@ fn draw_viewport_hud(
                     ui.separator();
                     for shade in ShadingMode::ALL {
                         let active = camera.shading == shade;
-                        let text = egui::RichText::new(shade.label())
-                            .size(11.5)
-                            .color(if active {
-                                egui::Color32::WHITE
-                            } else {
-                                theme::TEXT_SECONDARY
-                            });
+                        let text = egui::RichText::new(shade.label()).size(11.5).color(if active {
+                            theme::TEXT_PRIMARY
+                        } else {
+                            theme::TEXT_SECONDARY
+                        });
                         if ui.selectable_label(active, text).clicked() {
                             camera.shading = shade;
                         }
@@ -656,8 +734,8 @@ fn draw_viewport_hud(
                     ui.toggle_value(&mut camera.show_grid, "Grid");
                     ui.toggle_value(&mut camera.show_bounds, "Bounds");
                     if ui
-                        .small_button("Frame (F)")
-                        .on_hover_text("Center and frame active mesh bounds")
+                        .button(egui::RichText::new("Frame (F)").size(11.5))
+                        .on_hover_text("Center and frame active mesh bounds (F)")
                         .clicked()
                     {
                         if let Some((min, max)) = document.bounds() {
@@ -665,47 +743,196 @@ fn draw_viewport_hud(
                         }
                     }
                 });
-        });
+            });
     });
 
-    // Bottom telemetry overlay pills inside viewport
+    // Bottom telemetry & signature Hammer-unit calibrated scale datum bar
     let painter = ui.painter_at(rect);
     let vertex_total: usize = document.objects.iter().map(|o| o.vertices.len()).sum();
     let tri_total = document.triangle_count();
+    let bounds = document.bounds();
 
-    let left_info = format!(
-        "{}  ·  {} obj  ·  {} vtx  ·  {} tris  ·  Yaw {:.0}° Pitch {:.0}°",
-        mode.label(),
-        document.objects.len(),
-        vertex_total,
-        tri_total,
-        camera.yaw_deg,
-        camera.pitch_deg
-    );
-    draw_hud_pill(
+    // Signature Move: Live Calibrated Metric / Source 2 Hammer-Unit Precision Scale Datum Bar
+    draw_hammer_scale_datum_bar(&painter, rect, camera, bounds);
+
+    let compact = rect.width() < 620.0;
+    let left_info = if compact {
+        format!(
+            "{} · {}v · {}t · {:.0}°/{:.0}°",
+            mode.label(),
+            vertex_total,
+            tri_total,
+            camera.yaw_deg,
+            camera.pitch_deg
+        )
+    } else {
+        format!(
+            "{}  ·  {} obj  ·  {} vtx  ·  {} tris  ·  Yaw {:.0}° Pitch {:.0}°",
+            mode.label(),
+            document.objects.len(),
+            vertex_total,
+            tri_total,
+            camera.yaw_deg,
+            camera.pitch_deg
+        )
+    };
+    let left_rect = draw_hud_pill(
         &painter,
         rect.left_bottom() + egui::vec2(10.0, -10.0),
         egui::Align2::LEFT_BOTTOM,
         &left_info,
     );
 
-    if let Some((min, max)) = document.bounds() {
+    if let Some((min, max)) = bounds {
         let size = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
         let hu = size.map(|m| m * theme::HAMMER_UNITS_PER_METRE);
-        let right_info = format!(
-            "{:.2} × {:.2} × {:.2} m   ({:.1} × {:.1} × {:.1} hu)",
-            size[0], size[1], size[2], hu[0], hu[1], hu[2]
-        );
+        let right_info = if compact {
+            format!("{:.2}×{:.2}×{:.2}m ({:.0} hu)", size[0], size[1], size[2], hu[1])
+        } else {
+            format!(
+                "{:.2} × {:.2} × {:.2} m  ({:.1} × {:.1} × {:.1} hu)",
+                size[0], size[1], size[2], hu[0], hu[1], hu[2]
+            )
+        };
+        let estimated_right_w = (right_info.len() as f32) * 6.8 + 20.0;
+        let y_offset = if left_rect.right() + 12.0 + estimated_right_w > rect.right() - 10.0 {
+            -38.0
+        } else {
+            -10.0
+        };
         draw_hud_pill(
             &painter,
-            rect.right_bottom() + egui::vec2(-10.0, -10.0),
+            rect.right_bottom() + egui::vec2(-10.0, y_offset),
             egui::Align2::RIGHT_BOTTOM,
             &right_info,
         );
     }
 }
 
-fn draw_hud_pill(painter: &egui::Painter, anchor: egui::Pos2, align: egui::Align2, text: &str) {
+/// Operate Mode Signature Move: live world-calibrated architectural scale ruler showing
+/// metres + Source 2 Hammer units (`1 m ≈ 39.37 hu`) and live `Y = 0` grounding datum.
+fn draw_hammer_scale_datum_bar(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    camera: &OrbitCamera,
+    bounds: Option<([f64; 3], [f64; 3])>,
+) {
+    let vw = f64::from(rect.width());
+    let vh = f64::from(rect.height());
+    let (right, _, _) = camera.basis();
+    let p0 = camera.project_point(camera.target, vw, vh);
+    let p1 = camera.project_point(
+        [
+            camera.target[0] + right[0],
+            camera.target[1] + right[1],
+            camera.target[2] + right[2],
+        ],
+        vw,
+        vh,
+    );
+    let px_per_metre = match (p0, p1) {
+        (Some(a), Some(b)) => {
+            let dx = f64::from(b.xy[0] - a.xy[0]);
+            let dy = f64::from(b.xy[1] - a.xy[1]);
+            (dx * dx + dy * dy).sqrt().max(0.01)
+        }
+        _ => return,
+    };
+
+    let candidates = [0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0];
+    let mut chosen_m = 1.0_f64;
+    for &step in &candidates {
+        let px = step * px_per_metre;
+        chosen_m = step;
+        if (56.0..=136.0).contains(&px) {
+            break;
+        }
+    }
+    let bar_px = (chosen_m * px_per_metre).clamp(48.0, 140.0) as f32;
+    let hu = chosen_m * theme::HAMMER_UNITS_PER_METRE;
+    let scale_label = if chosen_m >= 1.0 {
+        format!("{chosen_m:.1} m · {hu:.1} hu")
+    } else {
+        format!("{chosen_m:.2} m · {hu:.1} hu")
+    };
+
+    let (datum_label, datum_col) = match bounds {
+        Some((min, _)) if min[1].abs() <= 0.002 => ("Y=0 Grounded".to_owned(), theme::STATUS_OK),
+        Some((min, _)) => (format!("ΔY {:+.2}m", min[1]), theme::STATUS_WARN),
+        None => ("Y=0 Datum".to_owned(), theme::TEXT_MUTED),
+    };
+
+    let label_galley = painter.layout_no_wrap(
+        scale_label,
+        egui::FontId::monospace(10.5),
+        theme::TEXT_PRIMARY,
+    );
+    let datum_galley = painter.layout_no_wrap(datum_label, egui::FontId::monospace(10.5), datum_col);
+
+    let pad = egui::vec2(9.0, 5.0);
+    let bar_w = bar_px.max(label_galley.size().x);
+    let total_w = pad.x * 2.0 + bar_w + 14.0 + datum_galley.size().x;
+    let total_h = 34.0_f32;
+    let box_rect = egui::Align2::LEFT_BOTTOM.anchor_size(
+        rect.left_bottom() + egui::vec2(10.0, -40.0),
+        egui::vec2(total_w, total_h),
+    );
+    if box_rect.right() > rect.right() - 10.0 {
+        return;
+    }
+
+    painter.rect(
+        box_rect,
+        egui::Rounding::same(6.0),
+        theme::VP_HUD_BG,
+        egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
+    );
+
+    let x0 = box_rect.left() + pad.x;
+    let y_ruler = box_rect.bottom() - 8.5;
+    let x1 = x0 + bar_px;
+    let tick_stroke = egui::Stroke::new(1.3_f32, theme::ACCENT_COBALT);
+    painter.line_segment([egui::pos2(x0, y_ruler), egui::pos2(x1, y_ruler)], tick_stroke);
+    painter.line_segment(
+        [egui::pos2(x0, y_ruler - 5.0), egui::pos2(x0, y_ruler + 1.0)],
+        tick_stroke,
+    );
+    painter.line_segment(
+        [egui::pos2(x1, y_ruler - 5.0), egui::pos2(x1, y_ruler + 1.0)],
+        tick_stroke,
+    );
+    let mid = (x0 + x1) * 0.5;
+    painter.line_segment(
+        [egui::pos2(mid, y_ruler - 3.5), egui::pos2(mid, y_ruler)],
+        egui::Stroke::new(1.0_f32, theme::TEXT_MUTED),
+    );
+    painter.galley(
+        egui::pos2(x0, box_rect.top() + 4.0),
+        label_galley,
+        theme::TEXT_PRIMARY,
+    );
+
+    let sep_x = x0 + bar_w + 7.0;
+    painter.line_segment(
+        [
+            egui::pos2(sep_x, box_rect.top() + 6.0),
+            egui::pos2(sep_x, box_rect.bottom() - 6.0),
+        ],
+        egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
+    );
+    painter.galley(
+        egui::pos2(sep_x + 7.0, box_rect.center().y - datum_galley.size().y * 0.5),
+        datum_galley,
+        datum_col,
+    );
+}
+
+fn draw_hud_pill(
+    painter: &egui::Painter,
+    anchor: egui::Pos2,
+    align: egui::Align2,
+    text: &str,
+) -> egui::Rect {
     let galley = painter.layout_no_wrap(
         text.to_owned(),
         egui::FontId::monospace(11.0),
@@ -717,73 +944,74 @@ fn draw_hud_pill(painter: &egui::Painter, anchor: egui::Pos2, align: egui::Align
     painter.rect(
         box_rect,
         egui::Rounding::same(6.0),
-        egui::Color32::from_rgba_unmultiplied(17, 19, 24, 220),
-        egui::Stroke::new(1.0, theme::BORDER_SUBTLE),
+        theme::VP_HUD_BG,
+        egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
     );
     painter.galley(box_rect.min + pad, galley, theme::TEXT_SECONDARY);
+    box_rect
 }
 
 fn draw_empty_state_overlay(ui: &mut egui::Ui, rect: egui::Rect) -> Option<ViewportEvent> {
     let mut action = None;
-    let card_size = egui::vec2(470.0_f32.min(rect.width() - 28.0), 250.0);
+    let card_size = egui::vec2(470.0_f32.min(rect.width() - 28.0), 220.0);
     let card_rect = egui::Rect::from_center_size(rect.center(), card_size);
 
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(card_rect), |ui| {
         egui::Frame::none()
-            .fill(egui::Color32::from_rgba_unmultiplied(24, 27, 34, 242))
-            .stroke(egui::Stroke::new(1.0, theme::BORDER_STRONG))
+            .fill(theme::VP_EMPTY_CARD_BG)
+            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_STRONG))
             .rounding(egui::Rounding::same(10.0))
-            .inner_margin(egui::Margin::same(20.0))
+            .inner_margin(egui::Margin::same(22.0))
+            .shadow(egui::epaint::Shadow {
+                offset: egui::vec2(0.0, 14.0),
+                blur: 36.0,
+                spread: 0.0,
+                color: egui::Color32::from_rgba_unmultiplied(4, 7, 14, 185),
+            })
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
-                    theme::pill_badge(
-                        ui,
-                        "3D PROP AUTHORING STUDIO",
-                        theme::ACCENT_HOVER,
-                        theme::ACCENT_SOFT_BG,
-                    );
-                    ui.add_space(6.0);
                     ui.label(
-                        egui::RichText::new("Start a 3D prop mesh or import existing geometry")
+                        egui::RichText::new("Start a 3D prop mesh or import geometry")
                             .strong()
-                            .size(16.0)
+                            .size(16.5)
                             .color(theme::TEXT_PRIMARY),
                     );
+                    ui.add_space(4.0);
                     ui.label(
                         egui::RichText::new(
-                            "Author metre-scale static props (+Y up) with non-destructive .mstrike revisions and validated GLB 2.0 / OBJ export.",
+                            "Author metre-scale static props (+Y up) with hashed .mstrike revisions and float32-verified GLB 2.0 / OBJ export.",
                         )
                         .size(12.5)
                         .color(theme::TEXT_SECONDARY),
                     );
-                    ui.add_space(12.0);
+                    ui.add_space(14.0);
                     ui.horizontal_wrapped(|ui| {
-                        if theme::primary_button(ui, "+ Tactical Crate (Cube)", true).clicked() {
+                        if theme::primary_button(ui, "Create Tactical Crate", true).clicked() {
                             action = Some(ViewportEvent::CreateQuickPrimitive(
                                 PrimitiveKind::Cube,
                                 [1.2, 0.9, 0.8],
                             ));
                         }
-                        if ui.button("+ Barrel (Cylinder)").clicked() {
+                        if ui.button("Barrel (Cylinder)").clicked() {
                             action = Some(ViewportEvent::CreateQuickPrimitive(
                                 PrimitiveKind::Cylinder,
                                 [0.6, 1.1, 0.6],
                             ));
                         }
-                        if ui.button("+ Prop Sphere").clicked() {
+                        if ui.button("Prop Sphere").clicked() {
                             action = Some(ViewportEvent::CreateQuickPrimitive(
                                 PrimitiveKind::Sphere,
                                 [1.0, 1.0, 1.0],
                             ));
                         }
-                        if ui.button("+ Ring (Torus)").clicked() {
+                        if ui.button("Ring (Torus)").clicked() {
                             action = Some(ViewportEvent::CreateQuickPrimitive(
                                 PrimitiveKind::Torus,
                                 [1.2, 0.35, 1.2],
                             ));
                         }
                     });
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if ui.button("Open .mstrike Archive…").clicked() {
                             action = Some(ViewportEvent::OpenFileDialog);
@@ -792,10 +1020,10 @@ fn draw_empty_state_overlay(ui: &mut egui::Ui, rect: egui::Rect) -> Option<Viewp
                             action = Some(ViewportEvent::ImportFileDialog);
                         }
                     });
-                    ui.add_space(10.0);
+                    ui.add_space(12.0);
                     ui.label(
                         egui::RichText::new(
-                            "Viewport: Left-Drag Orbit  ·  Right/Shift-Drag Pan  ·  Wheel Zoom  ·  F Frame",
+                            "Drag-and-drop .mstrike / .obj / .glb  ·  Left-Drag Orbit  ·  Right/Shift-Drag Pan  ·  F Frame",
                         )
                         .monospace()
                         .size(11.0)

@@ -68,8 +68,10 @@ pub struct Document {
 /// while command history is deliberately session-local.
 pub struct EditSession {
     document: Document,
-    undo: Vec<Document>,
-    redo: Vec<Document>,
+    revision: u64,
+    next_revision: u64,
+    undo: Vec<(Document, u64)>,
+    redo: Vec<(Document, u64)>,
 }
 
 impl EditSession {
@@ -79,10 +81,15 @@ impl EditSession {
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()
     }
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
     pub fn new(document: Document) -> Result<Self, String> {
         document.validate()?;
         Ok(Self {
             document,
+            revision: 1,
+            next_revision: 2,
             undo: Vec::new(),
             redo: Vec::new(),
         })
@@ -92,29 +99,30 @@ impl EditSession {
         &self.document
     }
 
-    pub fn move_vertex(&mut self, id: u64, position: [f64; 3]) -> Result<(), String> {
-        let previous = self.document.clone();
-        self.document.move_vertex(id, position)?;
+    fn commit_if_changed(&mut self, previous: Document) {
         if self.document != previous {
-            self.undo.push(previous);
+            let prev_rev = self.revision;
+            self.revision = self.next_revision;
+            self.next_revision = self.next_revision.saturating_add(1);
+            self.undo.push((previous, prev_rev));
             if self.undo.len() > 100 {
                 self.undo.remove(0);
             }
             self.redo.clear();
         }
+    }
+
+    pub fn move_vertex(&mut self, id: u64, position: [f64; 3]) -> Result<(), String> {
+        let previous = self.document.clone();
+        self.document.move_vertex(id, position)?;
+        self.commit_if_changed(previous);
         Ok(())
     }
 
     pub fn set_object_color(&mut self, object_id: u64, color: [f32; 4]) -> Result<(), String> {
         let previous = self.document.clone();
         self.document.set_object_color(object_id, color)?;
-        if self.document != previous {
-            self.undo.push(previous);
-            if self.undo.len() > 100 {
-                self.undo.remove(0);
-            }
-            self.redo.clear();
-        }
+        self.commit_if_changed(previous);
         Ok(())
     }
 
@@ -128,65 +136,35 @@ impl EditSession {
         let previous = self.document.clone();
         self.document
             .set_object_pbr_material(object_id, color, metallic, roughness)?;
-        if self.document != previous {
-            self.undo.push(previous);
-            if self.undo.len() > 100 {
-                self.undo.remove(0);
-            }
-            self.redo.clear();
-        }
+        self.commit_if_changed(previous);
         Ok(())
     }
 
     pub fn translate_object(&mut self, object_id: u64, delta: [f64; 3]) -> Result<(), String> {
         let previous = self.document.clone();
         self.document.translate_object(object_id, delta)?;
-        if self.document != previous {
-            self.undo.push(previous);
-            if self.undo.len() > 100 {
-                self.undo.remove(0);
-            }
-            self.redo.clear();
-        }
+        self.commit_if_changed(previous);
         Ok(())
     }
 
     pub fn scale_object(&mut self, object_id: u64, factors: [f64; 3]) -> Result<(), String> {
         let previous = self.document.clone();
         self.document.scale_object(object_id, factors)?;
-        if self.document != previous {
-            self.undo.push(previous);
-            if self.undo.len() > 100 {
-                self.undo.remove(0);
-            }
-            self.redo.clear();
-        }
+        self.commit_if_changed(previous);
         Ok(())
     }
 
     pub fn center_object_origin(&mut self, object_id: u64) -> Result<(), String> {
         let previous = self.document.clone();
         self.document.center_object_origin(object_id)?;
-        if self.document != previous {
-            self.undo.push(previous);
-            if self.undo.len() > 100 {
-                self.undo.remove(0);
-            }
-            self.redo.clear();
-        }
+        self.commit_if_changed(previous);
         Ok(())
     }
 
     pub fn snap_object_to_floor(&mut self, object_id: u64) -> Result<(), String> {
         let previous = self.document.clone();
         self.document.snap_object_to_floor(object_id)?;
-        if self.document != previous {
-            self.undo.push(previous);
-            if self.undo.len() > 100 {
-                self.undo.remove(0);
-            }
-            self.redo.clear();
-        }
+        self.commit_if_changed(previous);
         Ok(())
     }
 
@@ -199,26 +177,23 @@ impl EditSession {
         let previous = self.document.clone();
         self.document
             .inset_raise_triangle(id, inset_fraction, raise_metres)?;
-        if self.document != previous {
-            self.undo.push(previous);
-            if self.undo.len() > 100 {
-                self.undo.remove(0);
-            }
-            self.redo.clear();
-        }
+        self.commit_if_changed(previous);
         Ok(())
     }
 
     pub fn undo(&mut self) -> Result<(), String> {
-        let previous = self.undo.pop().ok_or("nothing to undo")?;
-        self.redo
-            .push(std::mem::replace(&mut self.document, previous));
+        let (previous, prev_rev) = self.undo.pop().ok_or("nothing to undo")?;
+        let current_rev = std::mem::replace(&mut self.revision, prev_rev);
+        let current_doc = std::mem::replace(&mut self.document, previous);
+        self.redo.push((current_doc, current_rev));
         Ok(())
     }
 
     pub fn redo(&mut self) -> Result<(), String> {
-        let next = self.redo.pop().ok_or("nothing to redo")?;
-        self.undo.push(std::mem::replace(&mut self.document, next));
+        let (next, next_rev) = self.redo.pop().ok_or("nothing to redo")?;
+        let current_rev = std::mem::replace(&mut self.revision, next_rev);
+        let current_doc = std::mem::replace(&mut self.document, next);
+        self.undo.push((current_doc, current_rev));
         Ok(())
     }
 }
@@ -803,11 +778,199 @@ impl Document {
         Some((min, max))
     }
 
+    /// Computes exact float32 GLB quantization fidelity metrics across all triangles.
+    /// Returns `(passed, max_drift_pct, failing_triangles)`.
+    pub fn check_float32_fidelity(&self) -> (bool, f64, usize) {
+        let mut max_drift_pct = 0.0_f64;
+        let mut failing = 0usize;
+        let mut total = 0usize;
+
+        for object in &self.objects {
+            let vertex_lookup: HashMap<u64, &Vertex> =
+                object.vertices.iter().map(|v| (v.id, v)).collect();
+            for triangle in &object.triangles {
+                total += 1;
+                let (Some(v0), Some(v1), Some(v2)) = (
+                    vertex_lookup.get(&triangle.vertices[0]),
+                    vertex_lookup.get(&triangle.vertices[1]),
+                    vertex_lookup.get(&triangle.vertices[2]),
+                ) else {
+                    failing += 1;
+                    continue;
+                };
+                let p = [v0.position, v1.position, v2.position];
+                let a = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
+                let b = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
+                let cross = [
+                    a[1] * b[2] - a[2] * b[1],
+                    a[2] * b[0] - a[0] * b[2],
+                    a[0] * b[1] - a[1] * b[0],
+                ];
+                let length = cross.iter().map(|v| v * v).sum::<f64>().sqrt();
+                if !length.is_finite() || length < 1e-20 {
+                    failing += 1;
+                    max_drift_pct = max_drift_pct.max(100.0);
+                    continue;
+                }
+                let converted = p.map(|point| point.map(|value| value as f32));
+                if converted.iter().flatten().any(|value| !value.is_finite()) {
+                    failing += 1;
+                    max_drift_pct = max_drift_pct.max(100.0);
+                    continue;
+                }
+                let q = converted.map(|point| point.map(f64::from));
+                let qa = [q[1][0] - q[0][0], q[1][1] - q[0][1], q[1][2] - q[0][2]];
+                let qb = [q[2][0] - q[0][0], q[2][1] - q[0][1], q[2][2] - q[0][2]];
+                let quantized_cross = [
+                    qa[1] * qb[2] - qa[2] * qb[1],
+                    qa[2] * qb[0] - qa[0] * qb[2],
+                    qa[0] * qb[1] - qa[1] * qb[0],
+                ];
+                let quantized_length = quantized_cross
+                    .iter()
+                    .map(|value| value * value)
+                    .sum::<f64>()
+                    .sqrt();
+                let aligned = cross
+                    .iter()
+                    .zip(quantized_cross)
+                    .map(|(source, written)| *source * written)
+                    .sum::<f64>()
+                    > 0.0;
+                let shortest_edge = [(0, 1), (1, 2), (2, 0)]
+                    .map(|(first, second)| {
+                        (0..3)
+                            .map(|axis| (p[first][axis] - p[second][axis]).powi(2))
+                            .sum::<f64>()
+                            .sqrt()
+                    })
+                    .into_iter()
+                    .fold(f64::INFINITY, f64::min);
+                let max_position_error = (0..3)
+                    .map(|corner| {
+                        (0..3)
+                            .map(|axis| (p[corner][axis] - q[corner][axis]).powi(2))
+                            .sum::<f64>()
+                            .sqrt()
+                    })
+                    .fold(0.0, f64::max);
+                let area_ratio = quantized_length / length;
+                let area_drift_pct = (area_ratio - 1.0).abs() * 100.0;
+                let pos_drift_pct = if shortest_edge > 1e-18 {
+                    (max_position_error / shortest_edge) * 100.0
+                } else {
+                    100.0
+                };
+                max_drift_pct = max_drift_pct.max(area_drift_pct).max(pos_drift_pct);
+                if !aligned
+                    || !(0.99..=1.01).contains(&area_ratio)
+                    || max_position_error > shortest_edge * 0.01
+                {
+                    failing += 1;
+                }
+            }
+        }
+        (total > 0 && failing == 0, max_drift_pct, failing)
+    }
+
     pub fn triangle_count(&self) -> usize {
         self.objects
             .iter()
             .map(|object| object.triangles.len())
             .sum()
+    }
+
+    /// Returns a transformed clone applying `position * scale + translation`
+    /// without altering the original source document (used for live OBJ Utility preview).
+    pub fn transformed_preview(&self, translation: [f64; 3], scale: f64) -> Self {
+        let mut out = self.clone();
+        let safe_scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        let safe_t = [
+            if translation[0].is_finite() { translation[0] } else { 0.0 },
+            if translation[1].is_finite() { translation[1] } else { 0.0 },
+            if translation[2].is_finite() { translation[2] } else { 0.0 },
+        ];
+        for object in &mut out.objects {
+            for vertex in &mut object.vertices {
+                for axis in 0..3 {
+                    vertex.position[axis] = vertex.position[axis] * safe_scale + safe_t[axis];
+                }
+            }
+        }
+        out
+    }
+
+    /// Builds a 2-object tactical equipment crate showcase assembly resting on `Y = 0`.
+    pub fn showcase_tactical_crate() -> Result<Self, String> {
+        let mut base = Self::new_primitive(PrimitiveKind::Cube, [1.20, 0.72, 0.84])?;
+        base.objects[0].name = "Crate Chassis".into();
+        base.snap_object_to_floor(1)?;
+        base.set_object_pbr_material(1, [0.24, 0.285, 0.36, 1.0], 0.48, 0.44)?;
+
+        let lid = Self::new_primitive(PrimitiveKind::Cube, [1.02, 0.14, 0.68])?;
+        let mut next_id = base.next_id;
+        let lid_mat_id = next_id;
+        next_id += 1;
+        let lid_obj_id = next_id;
+        next_id += 1;
+        let mut id_remap = HashMap::new();
+        let lid_verts: Vec<Vertex> = lid.objects[0]
+            .vertices
+            .iter()
+            .map(|v| {
+                let id = next_id;
+                next_id += 1;
+                id_remap.insert(v.id, id);
+                let taper = if v.position[1] > 0.0 { 0.88 } else { 1.0 };
+                Vertex {
+                    id,
+                    position: [
+                        ((v.position[0] * taper) * 1_000_000.0).round() / 1_000_000.0,
+                        ((v.position[1] + 0.79) * 1_000_000.0).round() / 1_000_000.0,
+                        ((v.position[2] * taper) * 1_000_000.0).round() / 1_000_000.0,
+                    ],
+                    normal: v.normal,
+                    uv: v.uv,
+                }
+            })
+            .collect();
+        let lid_tris: Vec<Triangle> = lid.objects[0]
+            .triangles
+            .iter()
+            .map(|t| {
+                let id = next_id;
+                next_id += 1;
+                Triangle {
+                    id,
+                    vertices: [
+                        id_remap[&t.vertices[0]],
+                        id_remap[&t.vertices[1]],
+                        id_remap[&t.vertices[2]],
+                    ],
+                    material: Some(lid_mat_id),
+                }
+            })
+            .collect();
+        base.objects.push(MeshObject {
+            id: lid_obj_id,
+            name: "Strike Access Lid".into(),
+            vertices: lid_verts,
+            triangles: lid_tris,
+        });
+        base.materials.push(MaterialSlot {
+            id: lid_mat_id,
+            name: "Strike Anodized".into(),
+            base_color: [0.851, 0.42, 0.11, 1.0],
+            metallic: 0.32,
+            roughness: 0.34,
+        });
+        base.next_id = next_id;
+        base.validate()?;
+        Ok(base)
     }
 
     /// Commit a vertex move only if the complete resulting document is valid.

@@ -1,12 +1,15 @@
 use crate::editor::{Document, EditSession};
-use crate::ui::theme;
-use crate::ui::viewport::{ElementMode, ViewportEvent, show_studio_viewport};
-use crate::viewport_math::{CameraPreset, OrbitCamera, ProjectionMode};
+use crate::ui::theme::{self, StudioIcon};
+use crate::ui::viewport::{
+    ElementMode, ViewportEvent, handle_viewport_camera_hotkeys, show_studio_viewport,
+};
+use crate::viewport_math::OrbitCamera;
 use effectcraft_model::prim::PrimitiveKind;
 use eframe::egui;
 use std::path::{Path, PathBuf};
 
 const PAGE_SIZE: usize = 24;
+const MAX_RECENT_FILES: usize = 8;
 
 struct PbrPreset {
     name: &'static str,
@@ -18,9 +21,9 @@ struct PbrPreset {
 const PBR_PRESETS: [PbrPreset; 5] = [
     PbrPreset {
         name: "Strike",
-        color: [0.976, 0.451, 0.086, 1.0],
-        metallic: 0.35,
-        roughness: 0.32,
+        color: [0.851, 0.42, 0.11, 1.0],
+        metallic: 0.32,
+        roughness: 0.34,
     },
     PbrPreset {
         name: "Titanium",
@@ -56,9 +59,11 @@ enum PendingAction {
 
 pub(super) struct MeshPanel {
     session: Option<EditSession>,
-    saved: Option<Document>,
+    saved_revision: Option<u64>,
     path: Option<PathBuf>,
+    display_title: Option<String>,
     archive_hash: Option<String>,
+    recent_files: Vec<PathBuf>,
     selected_object: Option<u64>,
     selected_vertex: Option<u64>,
     selected_face: Option<u64>,
@@ -86,9 +91,11 @@ impl Default for MeshPanel {
     fn default() -> Self {
         Self {
             session: None,
-            saved: None,
+            saved_revision: None,
             path: None,
+            display_title: None,
             archive_hash: None,
+            recent_files: Vec::new(),
             selected_object: None,
             selected_vertex: None,
             selected_face: None,
@@ -114,11 +121,38 @@ impl Default for MeshPanel {
     }
 }
 
+fn primitive_axis_spec(kind: PrimitiveKind) -> [(&'static str, bool); 3] {
+    match kind {
+        PrimitiveKind::Sphere => [
+            ("Diameter", true),
+            ("Height (locked)", false),
+            ("Depth (locked)", false),
+        ],
+        PrimitiveKind::Torus => [
+            ("Outer Ø", true),
+            ("Tube Ø", true),
+            ("Depth (locked)", false),
+        ],
+        PrimitiveKind::Cylinder | PrimitiveKind::Cone => [
+            ("Diameter", true),
+            ("Height", true),
+            ("Depth (locked)", false),
+        ],
+        PrimitiveKind::Plane => [("Width", true), ("Height", true), ("Depth (0 m)", false)],
+        PrimitiveKind::Cube => [("Width", true), ("Height", true), ("Depth", true)],
+    }
+}
+
 impl MeshPanel {
+    /// O(1) dirty check via monotonic session revision counter (no per-frame deep mesh equality).
     pub(super) fn dirty(&self) -> bool {
         self.session
             .as_ref()
-            .is_some_and(|session| Some(session.document()) != self.saved.as_ref())
+            .is_some_and(|session| self.saved_revision != Some(session.revision()))
+    }
+
+    pub(super) fn has_document(&self) -> bool {
+        self.session.is_some()
     }
 
     pub(super) fn active_title(&self) -> String {
@@ -126,6 +160,7 @@ impl MeshPanel {
             .as_ref()
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
+            .or_else(|| self.display_title.clone())
             .unwrap_or_else(|| {
                 if self.session.is_some() {
                     "untitled.mstrike".into()
@@ -155,16 +190,27 @@ impl MeshPanel {
         }
     }
 
+    fn record_recent(&mut self, path: &Path) {
+        self.recent_files.retain(|p| p != path);
+        self.recent_files.insert(0, path.to_path_buf());
+        self.recent_files.truncate(MAX_RECENT_FILES);
+    }
+
     fn install(&mut self, document: Document, path: Option<PathBuf>) -> Result<(), String> {
         let hash = path.as_deref().map(Document::archive_sha256).transpose()?;
-        let saved = path.as_ref().map(|_| document.clone());
         let first_obj = document.objects.first().map(|o| o.id);
         if let Some((min, max)) = document.bounds() {
             self.camera.frame_bounds(min, max);
         }
-        self.session = Some(EditSession::new(document)?);
-        self.saved = saved;
+        let session = EditSession::new(document)?;
+        let saved_revision = path.as_ref().map(|_| session.revision());
+        if let Some(p) = &path {
+            self.record_recent(p);
+        }
+        self.session = Some(session);
+        self.saved_revision = saved_revision;
         self.path = path;
+        self.display_title = None;
         self.archive_hash = hash;
         self.selected_object = first_obj;
         self.selected_vertex = None;
@@ -172,6 +218,36 @@ impl MeshPanel {
         self.outliner_page = 0;
         self.sync_material_color();
         self.error = None;
+        Ok(())
+    }
+
+    pub(super) fn load_showcase(&mut self) -> Result<(), String> {
+        let doc = Document::showcase_tactical_crate()?;
+        let lid_face = doc
+            .objects
+            .get(1)
+            .and_then(|lid| {
+                let vmap: std::collections::HashMap<u64, [f64; 3]> =
+                    lid.vertices.iter().map(|v| (v.id, v.position)).collect();
+                lid.triangles
+                    .iter()
+                    .find(|t| {
+                        let p = t.vertices.map(|id| vmap[&id]);
+                        let (n, _) = crate::viewport_math::triangle_normal_and_centroid(p);
+                        n[1] > 0.9
+                    })
+                    .or_else(|| lid.triangles.first())
+                    .map(|t| t.id)
+            });
+        self.install(doc, None)?;
+        self.display_title = Some("tactical-crate.mstrike".into());
+        if let Some(rev) = self.session.as_ref().map(EditSession::revision) {
+            self.saved_revision = Some(rev);
+        }
+        if let Some(fid) = lid_face {
+            let _ = self.select_face(fid);
+        }
+        self.status = "Loaded tactical crate showcase assembly (2 objects, 24 triangles, Y = 0.000 m).".into();
         Ok(())
     }
 
@@ -199,12 +275,35 @@ impl MeshPanel {
     fn import_model(&mut self, path: &Path, scale: f64) -> Result<(), String> {
         let (document, warnings) = Document::import_model(path, scale)?;
         self.install(document, None)?;
+        self.record_recent(path);
         self.status = if warnings.is_empty() {
             format!("Imported {}", path.display())
         } else {
             format!("Imported {} ({})", path.display(), warnings.join("; "))
         };
         Ok(())
+    }
+
+    pub(super) fn open_or_import_dropped_path(&mut self, path: &Path) {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let res = match ext.as_str() {
+            "mstrike" => self.request(PendingAction::Open(path.to_path_buf())),
+            "obj" | "gltf" | "glb" => {
+                let scale = self.import_unit_scale;
+                self.request(PendingAction::Import(path.to_path_buf(), scale))
+            }
+            _ => Err(format!(
+                "Unsupported dropped file '{}'. Drop a .mstrike, .obj, .gltf, or .glb file.",
+                path.display()
+            )),
+        };
+        if let Err(err) = res {
+            self.error = Some(err);
+        }
     }
 
     pub(super) fn select_vertex(&mut self, id: u64) -> Result<(), String> {
@@ -294,17 +393,6 @@ impl MeshPanel {
             self.material_metallic = material.metallic;
             self.material_roughness = material.roughness;
         }
-    }
-
-    #[allow(dead_code)]
-    fn apply_material_color(&mut self) -> Result<(), String> {
-        let object_id = self.selected_object_id().ok_or("no mesh object")?;
-        self.session
-            .as_mut()
-            .ok_or("no mesh document")?
-            .set_object_color(object_id, self.material_color)?;
-        self.status = format!("Applied base color to object #{object_id}");
-        Ok(())
     }
 
     fn apply_pbr_material(&mut self) -> Result<(), String> {
@@ -433,11 +521,9 @@ impl MeshPanel {
     }
 
     fn save(&mut self, path: &Path) -> Result<(), String> {
-        let document = self
-            .session
-            .as_ref()
-            .ok_or("create or import a mesh first")?
-            .document();
+        let session = self.session.as_ref().ok_or("create or import a mesh first")?;
+        let document = session.document();
+        let rev = session.revision();
         if self.path.as_deref() == Some(path) {
             document.save_replace(
                 path,
@@ -449,8 +535,9 @@ impl MeshPanel {
             document.save_new(path)?;
         }
         self.archive_hash = Some(Document::archive_sha256(path)?);
-        self.saved = Some(document.clone());
+        self.saved_revision = Some(rev);
         self.path = Some(path.to_path_buf());
+        self.record_recent(path);
         self.status = format!("Saved {}", path.display());
         self.error = None;
         Ok(())
@@ -537,6 +624,18 @@ impl MeshPanel {
     }
 
     pub(super) fn show(&mut self, ctx: &egui::Context) {
+        // Handle drag-and-drop files onto studio window
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect()
+        });
+        if let Some(first) = dropped.first() {
+            self.open_or_import_dropped_path(first);
+        }
+
         self.handle_keyboard_shortcuts(ctx);
 
         // 1. Top Command Ribbon
@@ -544,19 +643,19 @@ impl MeshPanel {
             .frame(
                 egui::Frame::none()
                     .fill(theme::BG_CHROME)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
                     .inner_margin(egui::Margin::symmetric(14.0, 7.0)),
             )
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.menu_button(
-                        egui::RichText::new("+ Add Primitive")
+                        egui::RichText::new("New Primitive")
                             .strong()
-                            .color(theme::ACCENT_HOVER),
+                            .color(theme::ACCENT_COBALT),
                         |ui| {
-                            ui.set_min_width(240.0);
+                            ui.set_min_width(250.0);
                             ui.label(
-                                egui::RichText::new("Parametric Primitive (metres)")
+                                egui::RichText::new("Replace scene with primitive (metres)")
                                     .strong()
                                     .color(theme::TEXT_PRIMARY),
                             );
@@ -574,46 +673,23 @@ impl MeshPanel {
                                 }
                             });
                             ui.separator();
-                            let labels = match self.kind {
-                                PrimitiveKind::Sphere => {
-                                    ["Diameter m", "Height (locked)", "Depth (locked)"]
+                            let specs = primitive_axis_spec(self.kind);
+                            for (axis, (label, editable)) in specs.into_iter().enumerate() {
+                                if theme::axis_input_with_label(
+                                    ui,
+                                    axis,
+                                    Some(label),
+                                    &mut self.dimensions[axis],
+                                    0.05,
+                                    " m",
+                                    editable,
+                                ) {
+                                    self.dimensions =
+                                        normalize_primitive_dimensions(self.kind, self.dimensions);
                                 }
-                                PrimitiveKind::Torus => ["Outer Ø m", "Tube Ø m", "Depth (locked)"],
-                                PrimitiveKind::Cylinder | PrimitiveKind::Cone => {
-                                    ["Diameter m", "Height m", "Depth (locked)"]
-                                }
-                                PrimitiveKind::Plane => ["Width m", "Height m", "Depth (0 m)"],
-                                PrimitiveKind::Cube => ["Width m", "Height m", "Depth m"],
-                            };
-                            for axis in 0..3 {
-                                let editable = match self.kind {
-                                    PrimitiveKind::Cube => true,
-                                    PrimitiveKind::Plane
-                                    | PrimitiveKind::Cylinder
-                                    | PrimitiveKind::Cone
-                                    | PrimitiveKind::Torus => axis < 2,
-                                    PrimitiveKind::Sphere => axis == 0,
-                                };
-                                ui.horizontal(|ui| {
-                                    ui.label(labels[axis]);
-                                    if ui
-                                        .add_enabled(
-                                            editable,
-                                            egui::DragValue::new(&mut self.dimensions[axis])
-                                                .speed(0.05)
-                                                .range(0.01..=1000.0),
-                                        )
-                                        .changed()
-                                    {
-                                        self.dimensions = normalize_primitive_dimensions(
-                                            self.kind,
-                                            self.dimensions,
-                                        );
-                                    }
-                                });
                             }
-                            ui.add_space(4.0);
-                            if theme::primary_button(ui, "Create Mesh Document", true).clicked() {
+                            ui.add_space(6.0);
+                            if theme::action_button(ui, "Create Mesh Document", true).clicked() {
                                 let res =
                                     self.request(PendingAction::New(self.kind, self.dimensions));
                                 self.error = res.err();
@@ -628,6 +704,29 @@ impl MeshPanel {
                     if ui.button("Import OBJ / GLB").clicked() {
                         self.import_dialog();
                     }
+                    if !self.recent_files.is_empty() {
+                        let recent_snapshot = self.recent_files.clone();
+                        let mut open_recent: Option<PathBuf> = None;
+                        ui.menu_button("Recent", |ui| {
+                            for p in &recent_snapshot {
+                                let label = p
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| p.display().to_string());
+                                if ui
+                                    .button(label)
+                                    .on_hover_text(p.display().to_string())
+                                    .clicked()
+                                {
+                                    open_recent = Some(p.clone());
+                                    ui.close_menu();
+                                }
+                            }
+                        });
+                        if let Some(p) = open_recent {
+                            self.open_or_import_dropped_path(&p);
+                        }
+                    }
                     ui.menu_button("Import Scale", |ui| {
                         ui.label("OBJ metres per unit");
                         ui.add(
@@ -640,7 +739,7 @@ impl MeshPanel {
                             if ui.small_button("1.0 (m)").clicked() {
                                 self.import_unit_scale = 1.0;
                             }
-                            if ui.small_button("0.0254 (in / hu)").clicked() {
+                            if ui.small_button("0.0254 (hu / in)").clicked() {
                                 self.import_unit_scale = 0.0254;
                             }
                             if ui.small_button("0.01 (cm)").clicked() {
@@ -667,6 +766,7 @@ impl MeshPanel {
                     }
 
                     ui.separator();
+                    // Single solid Strike Orange primary CTA per workspace screen
                     if theme::primary_button(ui, "Export GLB 2.0", has_doc).clicked() {
                         if let Some(path) = rfd::FileDialog::new()
                             .add_filter("glTF 2.0 binary", &["glb"])
@@ -696,7 +796,7 @@ impl MeshPanel {
             .frame(
                 egui::Frame::none()
                     .fill(theme::BG_CHROME)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
                     .inner_margin(egui::Margin::symmetric(14.0, 5.0)),
             )
             .show(ctx, |ui| {
@@ -706,7 +806,7 @@ impl MeshPanel {
                             ui,
                             "ERROR",
                             theme::STATUS_ERR,
-                            theme::STATUS_ERR.gamma_multiply(0.16),
+                            theme::STATUS_ERR.gamma_multiply(0.18),
                         );
                         ui.colored_label(theme::STATUS_ERR, &err);
                         if ui.small_button("Dismiss").clicked() {
@@ -718,7 +818,7 @@ impl MeshPanel {
                         } else {
                             theme::STATUS_OK
                         };
-                        ui.colored_label(dot_color, "●");
+                        theme::status_dot(ui, dot_color);
                         ui.label(
                             egui::RichText::new(&self.status)
                                 .size(12.0)
@@ -741,13 +841,13 @@ impl MeshPanel {
 
         // 3. Resizable Left Scene Outliner
         egui::SidePanel::left("mesh_hierarchy")
-            .default_width(250.0)
-            .width_range(195.0..=420.0)
+            .default_width(248.0)
+            .width_range(190.0..=400.0)
             .resizable(true)
             .frame(
                 egui::Frame::none()
                     .fill(theme::BG_PANEL)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
                     .inner_margin(egui::Margin::same(10.0)),
             )
             .show(ctx, |ui| {
@@ -756,13 +856,13 @@ impl MeshPanel {
 
         // 4. Resizable Right Studio Inspector
         egui::SidePanel::right("mesh_inspector")
-            .default_width(305.0)
-            .width_range(245.0..=460.0)
+            .default_width(296.0)
+            .width_range(240.0..=440.0)
             .resizable(true)
             .frame(
                 egui::Frame::none()
                     .fill(theme::BG_PANEL)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
                     .inner_margin(egui::Margin::same(10.0)),
             )
             .show(ctx, |ui| {
@@ -807,7 +907,7 @@ impl MeshPanel {
                 }
             });
 
-        // 6. Unsaved Changes Confirmation Modal
+        // 6. Unsaved Changes Confirmation Modal (with modal scrim + Escape dismissal)
         self.show_unsaved_modal(ctx);
     }
 
@@ -833,15 +933,18 @@ impl MeshPanel {
         ui.add_space(6.0);
 
         let Some(session) = &self.session else {
-            theme::studio_card(ui, "Empty Scene", |ui| {
-                ui.label(
-                    egui::RichText::new(
-                        "No mesh document is loaded. Use + Add Primitive or click a template in the viewport.",
-                    )
-                    .size(12.0)
+            ui.separator();
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new("No objects loaded yet.")
+                    .size(12.5)
                     .color(theme::TEXT_SECONDARY),
-                );
-            });
+            );
+            ui.label(
+                egui::RichText::new("Objects, vertices, and triangle faces appear here once a mesh is active.")
+                    .size(11.5)
+                    .color(theme::TEXT_MUTED),
+            );
             return;
         };
 
@@ -849,40 +952,47 @@ impl MeshPanel {
         let active_obj_id = self.selected_object_id();
         let mut clicked_obj = None;
 
-        theme::studio_card(ui, "Objects", |ui| {
-            for obj in &document.objects {
-                let is_active = active_obj_id == Some(obj.id);
-                let swatch = obj
-                    .triangles
-                    .first()
-                    .and_then(|t| t.material)
-                    .and_then(|id| document.materials.iter().find(|m| m.id == id))
-                    .map(|m| {
-                        egui::Color32::from_rgb(
-                            (m.base_color[0] * 255.0) as u8,
-                            (m.base_color[1] * 255.0) as u8,
-                            (m.base_color[2] * 255.0) as u8,
-                        )
-                    })
-                    .unwrap_or(egui::Color32::from_rgb(180, 188, 202));
+        // Flat Objects section (zero nested card-in-card chrome)
+        ui.label(
+            egui::RichText::new("Objects")
+                .strong()
+                .size(12.0)
+                .color(theme::TEXT_SECONDARY),
+        );
+        ui.add_space(3.0);
+        for obj in &document.objects {
+            let is_active = active_obj_id == Some(obj.id);
+            let swatch = obj
+                .triangles
+                .first()
+                .and_then(|t| t.material)
+                .and_then(|id| document.materials.iter().find(|m| m.id == id))
+                .map(|m| {
+                    egui::Color32::from_rgb(
+                        (m.base_color[0] * 255.0) as u8,
+                        (m.base_color[1] * 255.0) as u8,
+                        (m.base_color[2] * 255.0) as u8,
+                    )
+                })
+                .unwrap_or(egui::Color32::from_rgb(180, 192, 210));
 
-                ui.horizontal(|ui| {
-                    let (sw_rect, _) =
-                        ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                    ui.painter()
-                        .rect_filled(sw_rect, egui::Rounding::same(2.5), swatch);
-                    let label = format!(
-                        "{}  ({}v · {}t)",
-                        obj.name,
-                        obj.vertices.len(),
-                        obj.triangles.len()
-                    );
-                    if ui.selectable_label(is_active, label).clicked() {
-                        clicked_obj = Some(obj.id);
-                    }
-                });
-            }
-        });
+            ui.horizontal(|ui| {
+                let (sw_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(sw_rect, egui::Rounding::same(2.5), swatch);
+                let label = format!(
+                    "{}  ({}v · {}t)",
+                    obj.name,
+                    obj.vertices.len(),
+                    obj.triangles.len()
+                );
+                if ui.selectable_label(is_active, label).clicked() {
+                    clicked_obj = Some(obj.id);
+                }
+            });
+        }
+        ui.separator();
 
         if let Some(obj_id) = clicked_obj {
             self.selected_object = Some(obj_id);
@@ -890,7 +1000,7 @@ impl MeshPanel {
             self.sync_material_color();
         }
 
-        ui.add_space(6.0);
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
             if ui
                 .selectable_value(
@@ -955,27 +1065,44 @@ impl MeshPanel {
                         ..((self.outliner_page + 1) * PAGE_SIZE).min(filtered.len())];
 
                     ui.horizontal(|ui| {
-                        ui.small(format!("{} vertices", filtered.len()));
+                        ui.label(
+                            egui::RichText::new(format!("{} vertices", filtered.len()))
+                                .size(11.5)
+                                .color(theme::TEXT_MUTED),
+                        );
                         if total_pages > 1 {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui
-                                        .add_enabled(
-                                            self.outliner_page + 1 < total_pages,
-                                            egui::Button::new("▶").small(),
-                                        )
-                                        .clicked()
+                                    if theme::icon_button(
+                                        ui,
+                                        StudioIcon::ChevronRight,
+                                        None,
+                                        self.outliner_page + 1 < total_pages,
+                                        "Next page",
+                                    )
+                                    .clicked()
                                     {
                                         self.outliner_page += 1;
                                     }
-                                    ui.small(format!("{}/{}", self.outliner_page + 1, total_pages));
-                                    if ui
-                                        .add_enabled(
-                                            self.outliner_page > 0,
-                                            egui::Button::new("◀").small(),
-                                        )
-                                        .clicked()
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{}/{}",
+                                            self.outliner_page + 1,
+                                            total_pages
+                                        ))
+                                        .monospace()
+                                        .size(11.0)
+                                        .color(theme::TEXT_SECONDARY),
+                                    );
+                                    if theme::icon_button(
+                                        ui,
+                                        StudioIcon::ChevronLeft,
+                                        None,
+                                        self.outliner_page > 0,
+                                        "Previous page",
+                                    )
+                                    .clicked()
                                     {
                                         self.outliner_page -= 1;
                                     }
@@ -1020,27 +1147,44 @@ impl MeshPanel {
                         ..((self.outliner_page + 1) * PAGE_SIZE).min(filtered.len())];
 
                     ui.horizontal(|ui| {
-                        ui.small(format!("{} triangle faces", filtered.len()));
+                        ui.label(
+                            egui::RichText::new(format!("{} triangle faces", filtered.len()))
+                                .size(11.5)
+                                .color(theme::TEXT_MUTED),
+                        );
                         if total_pages > 1 {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui
-                                        .add_enabled(
-                                            self.outliner_page + 1 < total_pages,
-                                            egui::Button::new("▶").small(),
-                                        )
-                                        .clicked()
+                                    if theme::icon_button(
+                                        ui,
+                                        StudioIcon::ChevronRight,
+                                        None,
+                                        self.outliner_page + 1 < total_pages,
+                                        "Next page",
+                                    )
+                                    .clicked()
                                     {
                                         self.outliner_page += 1;
                                     }
-                                    ui.small(format!("{}/{}", self.outliner_page + 1, total_pages));
-                                    if ui
-                                        .add_enabled(
-                                            self.outliner_page > 0,
-                                            egui::Button::new("◀").small(),
-                                        )
-                                        .clicked()
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{}/{}",
+                                            self.outliner_page + 1,
+                                            total_pages
+                                        ))
+                                        .monospace()
+                                        .size(11.0)
+                                        .color(theme::TEXT_SECONDARY),
+                                    );
+                                    if theme::icon_button(
+                                        ui,
+                                        StudioIcon::ChevronLeft,
+                                        None,
+                                        self.outliner_page > 0,
+                                        "Previous page",
+                                    )
+                                    .clicked()
                                     {
                                         self.outliner_page -= 1;
                                     }
@@ -1080,35 +1224,16 @@ impl MeshPanel {
     }
 
     fn show_inspector(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("Studio Inspector")
-                    .strong()
-                    .size(14.0)
-                    .color(theme::TEXT_PRIMARY),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if self.dirty() {
-                    theme::pill_badge(
-                        ui,
-                        "Unsaved",
-                        theme::STATUS_WARN,
-                        theme::STATUS_WARN.gamma_multiply(0.16),
-                    );
-                } else if self.session.is_some() {
-                    theme::pill_badge(
-                        ui,
-                        "Saved",
-                        theme::STATUS_OK,
-                        theme::STATUS_OK.gamma_multiply(0.16),
-                    );
-                }
-            });
-        });
+        ui.label(
+            egui::RichText::new("Studio Inspector")
+                .strong()
+                .size(14.0)
+                .color(theme::TEXT_PRIMARY),
+        );
         ui.add_space(6.0);
 
         if self.session.is_none() {
-            theme::studio_card(ui, "Quick Primitive Setup", |ui| {
+            theme::studio_card(ui, "Custom Primitive Dimensions", |ui| {
                 ui.horizontal_wrapped(|ui| {
                     for kind in PrimitiveKind::ALL {
                         if ui
@@ -1120,15 +1245,24 @@ impl MeshPanel {
                         }
                     }
                 });
-                ui.add_space(4.0);
-                for axis in 0..3 {
-                    if theme::axis_input(ui, axis, &mut self.dimensions[axis], 0.05, " m") {
+                ui.add_space(5.0);
+                let specs = primitive_axis_spec(self.kind);
+                for (axis, (label, editable)) in specs.into_iter().enumerate() {
+                    if theme::axis_input_with_label(
+                        ui,
+                        axis,
+                        Some(label),
+                        &mut self.dimensions[axis],
+                        0.05,
+                        " m",
+                        editable,
+                    ) {
                         self.dimensions =
                             normalize_primitive_dimensions(self.kind, self.dimensions);
                     }
                 }
                 ui.add_space(6.0);
-                if theme::primary_button(ui, "Create Editable Mesh", true).clicked() {
+                if theme::action_button(ui, "Build Custom Primitive", true).clicked() {
                     self.error = self
                         .request(PendingAction::New(self.kind, self.dimensions))
                         .err();
@@ -1144,25 +1278,35 @@ impl MeshPanel {
                     ui.label(
                         egui::RichText::new(format!("Selected Vertex #{id}"))
                             .strong()
-                            .color(theme::ACCENT_HOVER),
+                            .color(theme::ACCENT_TEXT),
                     );
                     for axis in 0..3 {
                         theme::axis_input(ui, axis, &mut self.edit_position[axis], 0.01, " m");
                     }
                     ui.add_space(4.0);
-                    if theme::primary_button(ui, "Apply Vertex Position", true).clicked() {
+                    if theme::action_button(ui, "Apply Vertex Position", true).clicked() {
                         self.error = self.apply_vertex_position().err();
                     }
                 } else {
-                    ui.small("Click any vertex in the 3D viewport or Scene Outliner to edit its exact metre coordinates.");
+                    ui.label(
+                        egui::RichText::new("Click any vertex in the 3D viewport or Scene Outliner to edit exact metre coordinates.")
+                            .size(11.5)
+                            .color(theme::TEXT_SECONDARY),
+                    );
                 }
             } else if let Some(id) = self.selected_face {
                 ui.label(
                     egui::RichText::new(format!("Selected Triangle Face #{id}"))
                         .strong()
-                        .color(theme::ACCENT_HOVER),
+                        .color(theme::ACCENT_TEXT),
                 );
-                ui.small("Insets triangle edges and extrudes cap along outward normal (+N).");
+                ui.label(
+                    egui::RichText::new(
+                        "Insets triangle edges and extrudes cap along outward normal (+N).",
+                    )
+                    .size(11.5)
+                    .color(theme::TEXT_SECONDARY),
+                );
                 ui.horizontal(|ui| {
                     ui.label("Inset ratio");
                     ui.add(
@@ -1179,11 +1323,15 @@ impl MeshPanel {
                     );
                 });
                 ui.add_space(4.0);
-                if theme::primary_button(ui, "Inset & Extrude Face", true).clicked() {
+                if theme::action_button(ui, "Inset & Extrude Face", true).clicked() {
                     self.error = self.apply_face_edit().err();
                 }
             } else {
-                ui.small("Click any face in the 3D viewport (T mode) to preview its +N normal and inset/extrude.");
+                ui.label(
+                    egui::RichText::new("Click any face in the 3D viewport (T mode) to preview its +N normal and inset/extrude.")
+                        .size(11.5)
+                        .color(theme::TEXT_SECONDARY),
+                );
             }
         });
 
@@ -1212,7 +1360,11 @@ impl MeshPanel {
                 }
             });
             ui.separator();
-            ui.small("Offset object (metres)");
+            ui.label(
+                egui::RichText::new("Offset object (metres)")
+                    .size(11.5)
+                    .color(theme::TEXT_SECONDARY),
+            );
             ui.horizontal(|ui| {
                 for axis in 0..3 {
                     ui.add(
@@ -1221,7 +1373,7 @@ impl MeshPanel {
                             .prefix(["X ", "Y ", "Z "][axis]),
                     );
                 }
-                if ui.small_button("Move").clicked() {
+                if ui.button("Offset").clicked() {
                     do_translate = true;
                 }
             });
@@ -1233,7 +1385,7 @@ impl MeshPanel {
                         .range(0.01..=100.0)
                         .suffix("×"),
                 );
-                if ui.small_button("Scale").clicked() {
+                if ui.button("Scale").clicked() {
                     do_scale = true;
                 }
             });
@@ -1256,7 +1408,6 @@ impl MeshPanel {
         // Card 3: PBR Metallic-Roughness Material
         let mut apply_pbr = false;
         theme::studio_card(ui, "PBR Surface Material", |ui| {
-            ui.small("Presets");
             ui.horizontal_wrapped(|ui| {
                 for preset in PBR_PRESETS {
                     let sw = egui::Color32::from_rgb(
@@ -1268,10 +1419,10 @@ impl MeshPanel {
                         .add(
                             egui::Button::new(
                                 egui::RichText::new(preset.name)
-                                    .size(11.0)
+                                    .size(11.5)
                                     .color(theme::TEXT_PRIMARY),
                             )
-                            .stroke(egui::Stroke::new(1.2, sw)),
+                            .stroke(egui::Stroke::new(1.2_f32, sw)),
                         )
                         .clicked()
                     {
@@ -1284,7 +1435,7 @@ impl MeshPanel {
             });
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.label("Base RGBA");
+                ui.label("Base Albedo");
                 ui.color_edit_button_rgba_unmultiplied(&mut self.material_color);
                 ui.monospace(format!(
                     "#{:02X}{:02X}{:02X}",
@@ -1302,7 +1453,7 @@ impl MeshPanel {
                 ui.add(egui::Slider::new(&mut self.material_roughness, 0.04..=1.0).max_decimals(2));
             });
             ui.add_space(4.0);
-            if theme::primary_button(ui, "Apply PBR Material", true).clicked() {
+            if theme::action_button(ui, "Apply PBR Material", true).clicked() {
                 apply_pbr = true;
             }
         });
@@ -1312,14 +1463,14 @@ impl MeshPanel {
 
         ui.add_space(8.0);
 
-        // Card 4: Dimensions & Valve Source 2 Prop Diagnostics
+        // Card 4: Dimensions, Source 2 Hammer Scale & Live float32 GLB Fidelity Check
         let bounds = self.session.as_ref().and_then(|s| s.document().bounds());
-        let can_undo = self.can_undo();
-        let can_redo = self.can_redo();
-        let mut do_undo = false;
-        let mut do_redo = false;
+        let fidelity = self
+            .session
+            .as_ref()
+            .map(|s| s.document().check_float32_fidelity());
 
-        theme::studio_card(ui, "Prop Dimensions & History", |ui| {
+        theme::studio_card(ui, "Prop Dimensions & Source 2 Scale", |ui| {
             if let Some((min, max)) = bounds {
                 let span = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
                 for axis in 0..3 {
@@ -1336,29 +1487,29 @@ impl MeshPanel {
                     });
                 }
             }
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(can_undo, egui::Button::new("↶ Undo  Ctrl+Z"))
-                    .clicked()
-                {
-                    do_undo = true;
-                }
-                if ui
-                    .add_enabled(can_redo, egui::Button::new("↷ Redo  Ctrl+Y"))
-                    .clicked()
-                {
-                    do_redo = true;
-                }
-            });
+            if let Some((passed, max_drift_pct, failing)) = fidelity {
+                ui.separator();
+                ui.horizontal(|ui| {
+                    theme::status_dot(ui, if passed { theme::STATUS_OK } else { theme::STATUS_ERR });
+                    let msg = if passed {
+                        format!("float32 GLB fidelity passed ({max_drift_pct:.4}% max drift)")
+                    } else {
+                        format!(
+                            "float32 check failed: {failing} triangle(s) exceed 1% drift ({max_drift_pct:.2}%)"
+                        )
+                    };
+                    ui.label(
+                        egui::RichText::new(msg)
+                            .size(11.5)
+                            .color(if passed {
+                                theme::STATUS_OK
+                            } else {
+                                theme::STATUS_ERR
+                            }),
+                    );
+                });
+            }
         });
-
-        if do_undo {
-            self.trigger_undo();
-        }
-        if do_redo {
-            self.trigger_redo();
-        }
     }
 
     fn handle_keyboard_shortcuts(&mut self, ctx: &egui::Context) {
@@ -1401,59 +1552,35 @@ impl MeshPanel {
                 if i.key_pressed(egui::Key::T) {
                     self.selection_mode = ElementMode::Face;
                 }
-                if i.key_pressed(egui::Key::Z) {
-                    self.camera.shading = self.camera.shading.next();
-                }
-                if i.key_pressed(egui::Key::G) {
-                    self.camera.show_grid = !self.camera.show_grid;
-                }
-                if i.key_pressed(egui::Key::F) {
-                    if let Some((min, max)) =
-                        self.session.as_ref().and_then(|s| s.document().bounds())
-                    {
-                        self.camera.frame_bounds(min, max);
-                    }
-                }
-                if i.key_pressed(egui::Key::Num1) {
-                    self.camera.apply_preset(CameraPreset::Front);
-                }
-                if i.key_pressed(egui::Key::Num3) {
-                    self.camera.apply_preset(CameraPreset::Right);
-                }
-                if i.key_pressed(egui::Key::Num7) {
-                    self.camera.apply_preset(CameraPreset::Top);
-                }
-                if i.key_pressed(egui::Key::Num0) {
-                    self.camera.apply_preset(CameraPreset::StudioThreeQuarter);
-                }
-                if i.key_pressed(egui::Key::Num5) {
-                    self.camera.projection = match self.camera.projection {
-                        ProjectionMode::Perspective => ProjectionMode::Orthographic,
-                        ProjectionMode::Orthographic => ProjectionMode::Perspective,
-                    };
-                }
             }
         });
+
+        let bounds = self.session.as_ref().and_then(|s| s.document().bounds());
+        handle_viewport_camera_hotkeys(ctx, &mut self.camera, bounds);
     }
 
     fn show_unsaved_modal(&mut self, ctx: &egui::Context) {
         if self.pending.is_none() {
             return;
         }
+        let clicked_scrim = theme::modal_backdrop(ctx, "unsaved_mesh_scrim");
+        let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+
         let mut save = false;
         let mut discard = false;
-        let mut cancel = false;
+        let mut cancel = clicked_scrim || esc_pressed;
         egui::Window::new("Unsaved mesh edits")
             .collapsible(false)
             .resizable(false)
+            .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.label("Save changes to your current .mstrike mesh before replacing the scene?");
-                ui.add_space(8.0);
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     save = theme::primary_button(ui, "Save and continue", true).clicked();
                     discard = ui.button("Discard edits").clicked();
-                    cancel = ui.button("Cancel").clicked();
+                    cancel |= ui.button("Cancel").clicked();
                 });
             });
         if cancel {
@@ -1536,17 +1663,19 @@ mod tests {
     }
 
     #[test]
-    fn native_panel_applies_and_undoes_object_base_color() {
+    fn native_panel_applies_and_undoes_object_pbr_material() {
         let mut panel = MeshPanel::default();
         panel
             .new_primitive(PrimitiveKind::Cube, [1.0, 0.8, 0.6])
             .unwrap();
         panel.material_color = [0.85, 0.28, 0.08, 1.0];
-        panel.apply_material_color().unwrap();
-        assert_eq!(
-            panel.session.as_ref().unwrap().document().materials[0].base_color,
-            [0.85, 0.28, 0.08, 1.0]
-        );
+        panel.material_metallic = 0.4;
+        panel.material_roughness = 0.3;
+        panel.apply_pbr_material().unwrap();
+        let mat = &panel.session.as_ref().unwrap().document().materials[0];
+        assert_eq!(mat.base_color, [0.85, 0.28, 0.08, 1.0]);
+        assert_eq!(mat.metallic, 0.4);
+        assert_eq!(mat.roughness, 0.3);
         panel.undo().unwrap();
         assert!(
             panel
@@ -1582,6 +1711,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let document = dir.path().join("prop.mstrike");
         let glb = dir.path().join("prop.glb");
+        let obj = dir.path().join("prop.obj");
         let mut panel = MeshPanel::default();
         panel
             .new_primitive(PrimitiveKind::Cube, [1.0, 0.8, 0.6])
@@ -1599,10 +1729,14 @@ mod tests {
         panel.redo().unwrap();
         assert!(panel.dirty());
         panel.save(&document).unwrap();
+        assert!(Document::previous_path(&document).is_file());
         panel.open_document(&document).unwrap();
         assert!(!panel.dirty());
         panel.export_glb(&glb).unwrap();
         assert!(glb.is_file());
+        panel.export_obj(&obj).unwrap();
+        assert!(obj.is_file());
+        crate::inspect_obj(&obj).unwrap();
     }
 
     #[test]
@@ -1642,5 +1776,16 @@ mod tests {
         panel.export_glb(&glb).unwrap();
         let bytes = std::fs::read(glb).unwrap();
         gltf::Gltf::from_slice(&bytes).unwrap();
+    }
+
+    #[test]
+    fn primitive_axis_locks_match_geometry_constraints() {
+        assert_eq!(primitive_axis_spec(PrimitiveKind::Cube)[2].1, true);
+        assert_eq!(primitive_axis_spec(PrimitiveKind::Sphere)[1].1, false);
+        assert_eq!(primitive_axis_spec(PrimitiveKind::Sphere)[2].1, false);
+        assert_eq!(primitive_axis_spec(PrimitiveKind::Cylinder)[2].1, false);
+        assert_eq!(primitive_axis_spec(PrimitiveKind::Cone)[2].1, false);
+        assert_eq!(primitive_axis_spec(PrimitiveKind::Torus)[2].1, false);
+        assert_eq!(primitive_axis_spec(PrimitiveKind::Plane)[2].1, false);
     }
 }
