@@ -1,32 +1,32 @@
 :root {
   color-scheme: dark;
-  --bg-viewport: #0a0e17;
-  --bg-chrome: #0e1525;
-  --bg-panel: #131a28;
-  --bg-elevated: #1b2436;
-  --bg-input: #0d1320;
-  --bg-hover: #243047;
-  --border-subtle: #25324a;
-  --border-strong: #384a6b;
+  --bg-viewport: #000000;
+  --bg-chrome: #121212;
+  --bg-panel: #181818;
+  --bg-elevated: #242424;
+  --bg-input: #121212;
+  --bg-hover: #282828;
+  --border-subtle: #2a2a2a;
+  --border-strong: #383838;
 
-  /* Brand & Semantic Accents (all pairs WCAG AA >= 4.5:1) */
+  /* Brand & Semantic Accents (PWDS Strike Orange on Spotify Matte Neutral Dark) */
   --accent-strike: #f97316;
   --accent-hover: #fb923c;
-  --ink-on-strike: #140c06;
+  --ink-on-strike: #000000;
   --accent-text: #fdba74;
   --accent-soft: rgba(249, 115, 22, 0.16);
 
-  /* Drafting Cobalt Navigation / Active / Action Tokens */
-  --accent-cobalt: #60a5fa;
-  --selection-bg: #1d355c;
-  --selection-border: #4f83d1;
-  --action-bg: #182d4f;
-  --action-hover: #213c68;
+  /* Active / Selection Strike Orange Tokens */
+  --accent-cobalt: #fb923c;
+  --selection-bg: #3b2210;
+  --selection-border: #f97316;
+  --action-bg: #282828;
+  --action-hover: #333333;
 
-  /* Foreground Hierarchy (verified >= 5.1:1 even on elevated & hover surfaces) */
-  --text-primary: #f1f5fb;
-  --text-secondary: #b6c5dc;
-  --text-muted: #92a4c0;
+  /* Foreground Hierarchy (verified >= 5.2:1 even on elevated & hover surfaces) */
+  --text-primary: #ffffff;
+  --text-secondary: #b3b3b3;
+  --text-muted: #9a9a9a;
 
   /* 3D Axes & Status (verified >= 5.1:1 on dark panels and >= 7.5:1 with dark gizmo ink) */
   --axis-x: #ff7a7a;
@@ -41,16 +41,16 @@
 }
 
 :root[data-contrast="high"] {
-  --bg-chrome: #0a101d;
-  --bg-panel: #0f1624;
-  --bg-elevated: #172133;
-  --border-subtle: #4e668e;
-  --border-strong: #7ea3db;
+  --bg-chrome: #000000;
+  --bg-panel: #121212;
+  --bg-elevated: #1e1e1e;
+  --border-subtle: #5a5a5a;
+  --border-strong: #8a8a8a;
   --text-primary: #ffffff;
-  --text-secondary: #e2eaf8;
-  --text-muted: #c2d2ea;
-  --selection-bg: #204278;
-  --selection-border: #7cb8ff;
+  --text-secondary: #e5e5e5;
+  --text-muted: #c8c8c8;
+  --selection-bg: #4d2910;
+  --selection-border: #fb923c;
 }
 
 *,
@@ -60,7 +60,7 @@
 }
 
 ::selection {
-  background: rgba(96, 165, 250, 0.34);
+  background: rgba(249, 115, 22, 0.34);
   color: #ffffff;
 }
 

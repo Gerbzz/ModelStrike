@@ -1,50 +1,50 @@
-//! PWDS Strike Cobalt-Slate Dark Studio visual token system and reusable chrome widgets.
+//! PWDS Strike Spotify Matte Neutral Dark + Strike Orange visual token system and reusable chrome widgets.
 //! Every interactive foreground/background pair meets WCAG AA (>= 4.5:1) contrast.
 use eframe::egui;
 
-/// Deep optical Prussian-indigo canvas void behind 3D lit geometry (`#0a0e17`).
-pub const BG_VIEWPORT: egui::Color32 = egui::Color32::from_rgb(10, 14, 23);
-/// Committed blueprint-navy top header, command ribbon, and status strip (`#0e1525`).
-pub const BG_CHROME: egui::Color32 = egui::Color32::from_rgb(14, 21, 37);
-/// Resizable left Scene Outliner and right Studio Inspector surface (`#131a28`).
-pub const BG_PANEL: egui::Color32 = egui::Color32::from_rgb(19, 26, 40);
-/// Elevated section cards and secondary buttons (`#1b2436`).
-pub const BG_ELEVATED: egui::Color32 = egui::Color32::from_rgb(27, 36, 54);
-/// Recessed numeric and text input wells (`#0d1320`).
-pub const BG_INPUT: egui::Color32 = egui::Color32::from_rgb(13, 19, 32);
-/// Tactile hover surface (`#243047`).
-pub const BG_HOVER: egui::Color32 = egui::Color32::from_rgb(36, 48, 71);
-/// Crisp 1px structural hairline border (`#25324a`).
-pub const BORDER_SUBTLE: egui::Color32 = egui::Color32::from_rgb(37, 50, 74);
-/// Stronger focus / card border (`#384a6b`).
-pub const BORDER_STRONG: egui::Color32 = egui::Color32::from_rgb(56, 74, 107);
+/// Pure Spotify deep obsidian viewport void behind 3D lit geometry (`#000000`).
+pub const BG_VIEWPORT: egui::Color32 = egui::Color32::from_rgb(0, 0, 0);
+/// Spotify primary matte charcoal top header, command ribbon, and status strip (`#121212`).
+pub const BG_CHROME: egui::Color32 = egui::Color32::from_rgb(18, 18, 18);
+/// Resizable left Scene Outliner and right Studio Inspector surface (`#181818`).
+pub const BG_PANEL: egui::Color32 = egui::Color32::from_rgb(24, 24, 24);
+/// Elevated section cards and secondary buttons (`#242424`).
+pub const BG_ELEVATED: egui::Color32 = egui::Color32::from_rgb(36, 36, 36);
+/// Recessed numeric and text input wells (`#121212`).
+pub const BG_INPUT: egui::Color32 = egui::Color32::from_rgb(18, 18, 18);
+/// Tactile hover surface (`#282828`).
+pub const BG_HOVER: egui::Color32 = egui::Color32::from_rgb(40, 40, 40);
+/// Crisp 1px structural hairline border (`#2a2a2a`).
+pub const BORDER_SUBTLE: egui::Color32 = egui::Color32::from_rgb(42, 42, 42);
+/// Stronger focus / card border (`#383838`).
+pub const BORDER_STRONG: egui::Color32 = egui::Color32::from_rgb(56, 56, 56);
 
-/// PWDS Strike Orange reserved strictly for the single primary CTA per screen (`#f97316`).
+/// PWDS Strike Orange primary accent (`#f97316`).
 pub const ACCENT_STRIKE: egui::Color32 = egui::Color32::from_rgb(249, 115, 22);
 /// Warm hover Strike Orange (`#fb923c`).
 pub const ACCENT_HOVER: egui::Color32 = egui::Color32::from_rgb(251, 146, 60);
-/// High-contrast dark ink on solid Strike Orange (`#140c06`, 6.85:1 contrast).
-pub const INK_ON_STRIKE: egui::Color32 = egui::Color32::from_rgb(20, 12, 6);
-/// Bright apricot text token for orange labels on dark surfaces (`#fdba74`, >9:1 contrast).
+/// Pure black ink on solid Strike Orange (`#000000`, 7.64:1 WCAG AAA contrast).
+pub const INK_ON_STRIKE: egui::Color32 = egui::Color32::from_rgb(0, 0, 0);
+/// Bright apricot text token for orange labels on dark surfaces (`#fdba74`, >10:1 contrast).
 pub const ACCENT_TEXT: egui::Color32 = egui::Color32::from_rgb(253, 186, 116);
 /// Translucent Strike Orange badge fill.
 pub const ACCENT_SOFT_BG: egui::Color32 = egui::Color32::from_rgba_premultiplied(58, 28, 10, 225);
 
-/// Drafting cobalt active/selected surface fill (`#1d355c`; `#f1f5fb` text = 11.4:1 contrast).
-pub const SELECTION_BG: egui::Color32 = egui::Color32::from_rgb(29, 53, 92);
-/// Active pressed cobalt surface (`#254476`; `#f1f5fb` text = 9.0:1 contrast).
-pub const ACTIVE_BG: egui::Color32 = egui::Color32::from_rgb(37, 68, 118);
-/// Drafting cobalt outline and focus indicator (`#60a5fa`).
-pub const ACCENT_COBALT: egui::Color32 = egui::Color32::from_rgb(96, 165, 250);
-/// Subtle translucent cobalt action surface (`#182d4f`).
-pub const ACTION_BG: egui::Color32 = egui::Color32::from_rgb(24, 45, 79);
+/// Active/selected Strike Orange surface fill (`#3b2210`; `#ffffff` text = 12.6:1 contrast).
+pub const SELECTION_BG: egui::Color32 = egui::Color32::from_rgb(59, 34, 16);
+/// Active pressed Strike Orange surface (`#522d12`; `#ffffff` text = 10.1:1 contrast).
+pub const ACTIVE_BG: egui::Color32 = egui::Color32::from_rgb(82, 45, 18);
+/// Strike Orange focus outline and active indicator (`#fb923c`).
+pub const ACCENT_COBALT: egui::Color32 = egui::Color32::from_rgb(251, 146, 60);
+/// Subtle elevated neutral action surface (`#282828`).
+pub const ACTION_BG: egui::Color32 = egui::Color32::from_rgb(40, 40, 40);
 
-/// High-contrast primary foreground (`#f1f5fb`, >12:1 on panels).
-pub const TEXT_PRIMARY: egui::Color32 = egui::Color32::from_rgb(241, 245, 251);
-/// Readable secondary label foreground (`#b6c5dc`, >8:1 on panels).
-pub const TEXT_SECONDARY: egui::Color32 = egui::Color32::from_rgb(182, 197, 220);
-/// Quiet metadata / unit hint foreground lifted for WCAG AA (`#92a4c0`, >=5.1:1 on elevated/hover).
-pub const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(146, 164, 192);
+/// High-contrast primary foreground (`#ffffff`, >17:1 on panels).
+pub const TEXT_PRIMARY: egui::Color32 = egui::Color32::from_rgb(255, 255, 255);
+/// Readable secondary label foreground (`#b3b3b3`, >8:1 on panels).
+pub const TEXT_SECONDARY: egui::Color32 = egui::Color32::from_rgb(179, 179, 179);
+/// Quiet metadata / unit hint foreground lifted for WCAG AA (`#9a9a9a`, >=5.2:1 on elevated/hover).
+pub const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(154, 154, 154);
 
 /// 3D world-axis semantic accents lifted for >=4.5:1 on elevated dark surfaces & dark gizmo ink.
 pub const AXIS_X: egui::Color32 = egui::Color32::from_rgb(255, 122, 122);
@@ -57,18 +57,17 @@ pub const STATUS_WARN: egui::Color32 = egui::Color32::from_rgb(251, 191, 36);
 pub const STATUS_ERR: egui::Color32 = egui::Color32::from_rgb(252, 165, 165);
 
 /// Viewport rendering tokens (const premultiplied RGBA; eliminates inline literals across viewport.rs).
-pub const VP_GRID_MAJOR: egui::Color32 = egui::Color32::from_rgba_premultiplied(40, 52, 71, 122);
-pub const VP_GRID_MINOR: egui::Color32 = egui::Color32::from_rgba_premultiplied(15, 20, 29, 88);
-pub const VP_WIRE_DARK: egui::Color32 = egui::Color32::from_rgba_premultiplied(7, 10, 16, 145);
-pub const VP_BOUNDS_STROKE: egui::Color32 = egui::Color32::from_rgba_premultiplied(36, 62, 94, 96);
-pub const VP_FACE_SEL_FILL: egui::Color32 =
-    egui::Color32::from_rgba_premultiplied(84, 39, 7, 86);
+pub const VP_GRID_MAJOR: egui::Color32 = egui::Color32::from_rgba_premultiplied(54, 54, 54, 128);
+pub const VP_GRID_MINOR: egui::Color32 = egui::Color32::from_rgba_premultiplied(24, 24, 24, 92);
+pub const VP_WIRE_DARK: egui::Color32 = egui::Color32::from_rgba_premultiplied(8, 8, 8, 145);
+pub const VP_BOUNDS_STROKE: egui::Color32 = egui::Color32::from_rgba_premultiplied(92, 54, 24, 110);
+pub const VP_FACE_SEL_FILL: egui::Color32 = egui::Color32::from_rgba_premultiplied(84, 39, 7, 86);
 pub const VP_VERTEX_HALO: egui::Color32 = egui::Color32::from_rgba_premultiplied(72, 33, 6, 74);
 pub const VP_VERTEX_IDLE: egui::Color32 =
-    egui::Color32::from_rgba_premultiplied(168, 176, 186, 190);
-pub const VP_HUD_BG: egui::Color32 = egui::Color32::from_rgba_premultiplied(13, 19, 34, 232);
-pub const VP_EMPTY_CARD_BG: egui::Color32 = egui::Color32::from_rgba_premultiplied(18, 25, 38, 244);
-pub const MODAL_SCRIM: egui::Color32 = egui::Color32::from_rgba_premultiplied(4, 6, 11, 175);
+    egui::Color32::from_rgba_premultiplied(179, 179, 179, 190);
+pub const VP_HUD_BG: egui::Color32 = egui::Color32::from_rgba_premultiplied(18, 18, 18, 236);
+pub const VP_EMPTY_CARD_BG: egui::Color32 = egui::Color32::from_rgba_premultiplied(24, 24, 24, 244);
+pub const MODAL_SCRIM: egui::Color32 = egui::Color32::from_rgba_premultiplied(0, 0, 0, 180);
 
 /// Metres to Valve Source 2 Hammer units (`1 m ≈ 39.3700787 hu`).
 pub const HAMMER_UNITS_PER_METRE: f64 = 39.3700787;
@@ -196,11 +195,7 @@ pub fn apply_studio_theme(ctx: &egui::Context, high_contrast: bool) {
 pub fn load_brand_icon_texture(ctx: &egui::Context) -> egui::TextureHandle {
     let rgba = include_bytes!("../../assets/branding/ModelStrike-128.rgba");
     let image = egui::ColorImage::from_rgba_unmultiplied([128, 128], rgba);
-    ctx.load_texture(
-        "modelstrike_brand_128",
-        image,
-        egui::TextureOptions::LINEAR,
-    )
+    ctx.load_texture("modelstrike_brand_128", image, egui::TextureOptions::LINEAR)
 }
 
 pub fn studio_card(ui: &mut egui::Ui, title: &str, add_contents: impl FnOnce(&mut egui::Ui)) {
@@ -295,7 +290,10 @@ pub fn pbr_preset_chip(
     painter.circle_stroke(
         dot_center,
         4.2,
-        egui::Stroke::new(0.8_f32, egui::Color32::from_rgba_premultiplied(255, 255, 255, 70)),
+        egui::Stroke::new(
+            0.8_f32,
+            egui::Color32::from_rgba_premultiplied(255, 255, 255, 70),
+        ),
     );
     painter.text(
         egui::pos2(rect.left() + 20.0, rect.center().y),
@@ -308,11 +306,7 @@ pub fn pbr_preset_chip(
 }
 
 /// High-contrast cobalt action button for inspector commit controls (keeps orange CTA singular).
-pub fn action_button(
-    ui: &mut egui::Ui,
-    label: impl Into<String>,
-    enabled: bool,
-) -> egui::Response {
+pub fn action_button(ui: &mut egui::Ui, label: impl Into<String>, enabled: bool) -> egui::Response {
     let text = egui::RichText::new(label.into())
         .strong()
         .color(if enabled { TEXT_PRIMARY } else { TEXT_MUTED });
@@ -323,7 +317,11 @@ pub fn action_button(
             .fill(fill)
             .stroke(egui::Stroke::new(
                 1.0_f32,
-                if enabled { ACCENT_COBALT } else { BORDER_SUBTLE },
+                if enabled {
+                    ACCENT_COBALT
+                } else {
+                    BORDER_SUBTLE
+                },
             ))
             .rounding(egui::Rounding::same(6.0)),
     )
@@ -424,7 +422,10 @@ fn paint_studio_icon(
             painter.line_segment([p_tip, p_tip + egui::vec2(3.2, 3.0)], stroke);
             painter.line_segment([p_tip, center + egui::vec2(2.5, -1.5)], stroke);
             painter.line_segment(
-                [center + egui::vec2(2.5, -1.5), center + egui::vec2(4.8, 0.5)],
+                [
+                    center + egui::vec2(2.5, -1.5),
+                    center + egui::vec2(4.8, 0.5),
+                ],
                 stroke,
             );
             painter.line_segment(
@@ -436,7 +437,10 @@ fn paint_studio_icon(
                 stroke,
             );
             painter.line_segment(
-                [center + egui::vec2(2.5, 4.6), center + egui::vec2(-0.5, 4.6)],
+                [
+                    center + egui::vec2(2.5, 4.6),
+                    center + egui::vec2(-0.5, 4.6),
+                ],
                 stroke,
             );
         }
@@ -446,19 +450,31 @@ fn paint_studio_icon(
             painter.line_segment([p_tip, p_tip + egui::vec2(-3.2, 3.0)], stroke);
             painter.line_segment([p_tip, center + egui::vec2(-2.5, -1.5)], stroke);
             painter.line_segment(
-                [center + egui::vec2(-2.5, -1.5), center + egui::vec2(-4.8, 0.5)],
+                [
+                    center + egui::vec2(-2.5, -1.5),
+                    center + egui::vec2(-4.8, 0.5),
+                ],
                 stroke,
             );
             painter.line_segment(
-                [center + egui::vec2(-4.8, 0.5), center + egui::vec2(-4.8, 3.2)],
+                [
+                    center + egui::vec2(-4.8, 0.5),
+                    center + egui::vec2(-4.8, 3.2),
+                ],
                 stroke,
             );
             painter.line_segment(
-                [center + egui::vec2(-4.8, 3.2), center + egui::vec2(-2.5, 4.6)],
+                [
+                    center + egui::vec2(-4.8, 3.2),
+                    center + egui::vec2(-2.5, 4.6),
+                ],
                 stroke,
             );
             painter.line_segment(
-                [center + egui::vec2(-2.5, 4.6), center + egui::vec2(0.5, 4.6)],
+                [
+                    center + egui::vec2(-2.5, 4.6),
+                    center + egui::vec2(0.5, 4.6),
+                ],
                 stroke,
             );
         }
@@ -485,7 +501,10 @@ fn paint_studio_icon(
                 );
             }
             painter.line_segment(
-                [center + egui::vec2(-3.0, 1.6), center + egui::vec2(3.0, 1.6)],
+                [
+                    center + egui::vec2(-3.0, 1.6),
+                    center + egui::vec2(3.0, 1.6),
+                ],
                 stroke,
             );
         }
@@ -501,7 +520,8 @@ pub fn modal_backdrop(ctx: &egui::Context, id_salt: &str) -> bool {
         .order(egui::Order::Middle)
         .show(ctx, |ui| {
             let (rect, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
-            ui.painter().rect_filled(rect, egui::Rounding::ZERO, MODAL_SCRIM);
+            ui.painter()
+                .rect_filled(rect, egui::Rounding::ZERO, MODAL_SCRIM);
             if resp.clicked() {
                 clicked_outside = true;
             }
@@ -562,11 +582,11 @@ pub fn axis_input_with_label(
                 );
             });
         if let Some(label) = custom_label {
-            ui.label(
-                egui::RichText::new(label)
-                    .size(11.5)
-                    .color(if enabled { TEXT_SECONDARY } else { TEXT_MUTED }),
-            );
+            ui.label(egui::RichText::new(label).size(11.5).color(if enabled {
+                TEXT_SECONDARY
+            } else {
+                TEXT_MUTED
+            }));
         }
         let resp = ui.add_enabled(
             enabled,
